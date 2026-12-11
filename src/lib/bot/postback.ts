@@ -1,0 +1,64 @@
+/** Postback 資料格式：a=動作&r=聯賽&e=場次&s=狀態&p=成員&t=隊伍。LINE 限制 300 字元。 */
+export type Postback =
+  | { a: "register" }
+  | { a: "races" }
+  | { a: "events" }
+  | { a: "profile" }
+  | { a: "members" }
+  | { a: "member"; p: string }
+  | { a: "team"; t: string }
+  | { a: "join"; r: string }
+  | { a: "leave"; r: string }
+  | { a: "leave_yes"; r: string }
+  | { a: "rsvp"; e: string; s: "yes" | "no" }
+  // 註冊官方帳號
+  | { a: "teams" }
+  | { a: "apply"; t: string }
+  | { a: "status" }
+  | { a: "cancel_apply" }
+  | { a: "cancel_yes" };
+
+export function encodePostback(data: Postback): string {
+  return new URLSearchParams(data as Record<string, string>).toString();
+}
+
+const ID = /^\d+$/;
+
+export function decodePostback(raw: string): Postback | null {
+  const p = new URLSearchParams(raw);
+  const a = p.get("a");
+  const r = p.get("r") ?? "";
+  const e = p.get("e") ?? "";
+  const s = p.get("s");
+  const member = p.get("p") ?? "";
+  switch (a) {
+    case "register":
+    case "races":
+    case "events":
+    case "profile":
+    case "members":
+    case "teams":
+    case "status":
+    case "cancel_apply":
+    case "cancel_yes":
+      return { a };
+    case "apply": {
+      const team = p.get("t") ?? "";
+      return ID.test(team) ? { a, t: team } : null;
+    }
+    case "member":
+      return ID.test(member) ? { a, p: member } : null;
+    case "team": {
+      const team = p.get("t") ?? "";
+      return ID.test(team) ? { a, t: team } : null;
+    }
+    case "join":
+    case "leave":
+    case "leave_yes":
+      return ID.test(r) ? { a, r } : null;
+    case "rsvp":
+      return ID.test(e) && (s === "yes" || s === "no") ? { a, e, s } : null;
+    default:
+      return null;
+  }
+}
