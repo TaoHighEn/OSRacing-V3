@@ -40,14 +40,14 @@ export default async function PlayersPage({ searchParams }: { searchParams: Prom
           <Empty icon="👥">還沒有成員。請隊友加入「飛鏢聯賽管理員」註冊並選擇本隊。</Empty>
         ) : (
           <div className="table-wrap">
-            <table className="table">
+            <table className="table stack-sm">
               <thead>
                 <tr><th>成員</th><th>LINE</th><th>聯賽</th><th>綁定時間</th></tr>
               </thead>
               <tbody>
                 {players.map((p) => (
                   <tr key={p.id} className="link-row">
-                    <td>
+                    <td data-label="成員">
                       <Link href={`/admin/players/${p.id}`} className="person" style={{ color: "inherit", textDecoration: "none" }}>
                         <Avatar name={playerLabel(p)} />
                         <div className="who">
@@ -56,18 +56,18 @@ export default async function PlayersPage({ searchParams }: { searchParams: Prom
                         </div>
                       </Link>
                     </td>
-                    <td>
+                    <td data-label="LINE">
                       <LineBadge player={p} />
                       {p.line_display_name && <div className="faint">{p.line_display_name}</div>}
                     </td>
-                    <td>
+                    <td data-label="聯賽">
                       <div className="row">
                         {p.race_names.map((n) => <span key={n} className="badge brand">{n}</span>)}
                         {p.pending_names.map((n) => <span key={n} className="badge pending">⏳ {n}</span>)}
                         {p.race_names.length + p.pending_names.length === 0 && <span className="faint">—</span>}
                       </div>
                     </td>
-                    <td className="faint">{p.registered_at ? formatInstant(p.registered_at) : "後台建立"}</td>
+                    <td data-label="綁定時間" className="faint">{p.registered_at ? formatInstant(p.registered_at) : "後台建立"}</td>
                   </tr>
                 ))}
               </tbody>

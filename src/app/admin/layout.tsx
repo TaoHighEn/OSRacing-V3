@@ -7,6 +7,7 @@ import { isDryRun } from "@/lib/line";
 import { countPendingApplications } from "@/lib/accounts";
 import { countPendingRequests } from "@/lib/memberships";
 import { MANUAL_URL } from "@/lib/urls";
+import { Shell } from "@/components/shell";
 import { logoutAction } from "./actions";
 import { NavLinks, type NavItem } from "./ui";
 
@@ -29,39 +30,44 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   ];
 
   return (
-    <div className="shell">
-      <aside className="sidebar">
-        <Link className="brand" href="/admin">
+    <Shell
+      title={
+        <>
           <BrandMark />
-          <span>
-            {team.name}
-            <small>飛鏢聯賽主控台・{team.login}</small>
-          </span>
-        </Link>
-        <NavLinks items={items} />
-        <div className="nav-sep" />
-        <a className="nav-link" href={MANUAL_URL} target="_blank" rel="noopener noreferrer">
-          <Icon name="note" />
-          <span>操作手冊 ↗</span>
-        </a>
-        {isDryRun() && (
-          <>
-            <Link className="nav-link" href="/dev/bot">
+          <span>{team.name}</span>
+        </>
+      }
+      sidebar={
+        <>
+          <Link className="brand" href="/admin">
+            <BrandMark />
+            <span className="nav-text">
+              {team.name}
+              <small>飛鏢聯賽主控台・{team.login}</small>
+            </span>
+          </Link>
+          <NavLinks items={items} />
+          <div className="nav-sep" />
+          <a className="nav-link" href={MANUAL_URL} target="_blank" rel="noopener noreferrer" title="操作手冊">
+            <Icon name="note" />
+            <span className="nav-text">操作手冊 ↗</span>
+          </a>
+          {isDryRun() && (
+            <Link className="nav-link" href="/dev/bot" title="LINE 模擬器">
               <Icon name="bot" />
-              <span>LINE 模擬器</span>
+              <span className="nav-text">LINE 模擬器</span>
             </Link>
-          </>
-        )}
-        <div className="spacer" />
-        <form action={logoutAction}>
-          <button type="submit">
-            <Icon name="logout" /> 登出
-          </button>
-        </form>
-      </aside>
-      <main className="main">
-        <div className="container">{children}</div>
-      </main>
-    </div>
+          )}
+          <div className="spacer" />
+          <form action={logoutAction}>
+            <button type="submit" title="登出">
+              <Icon name="logout" /> <span className="nav-text">登出</span>
+            </button>
+          </form>
+        </>
+      }
+    >
+      {children}
+    </Shell>
   );
 }

@@ -39,9 +39,15 @@ export function NavLinks({ items }: { items: NavItem[] }) {
   return items.map((item) => {
     const active = item.exact ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`);
     return (
-      <Link key={item.href} href={item.href} className={`nav-link${active ? " active" : ""}`}>
+      <Link
+        key={item.href}
+        href={item.href}
+        className={`nav-link${active ? " active" : ""}`}
+        title={item.label}
+        aria-current={active ? "page" : undefined}
+      >
         <Icon name={item.icon} />
-        <span>{item.label}</span>
+        <span className="nav-text">{item.label}</span>
         {item.count ? <span className="count">{item.count}</span> : null}
       </Link>
     );

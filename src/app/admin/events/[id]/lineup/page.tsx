@@ -68,7 +68,7 @@ export default async function LineupPage({
                         <b>{item.name}</b>
                         <span className="faint">{item.slots} 人</span>
                       </div>
-                      <div style={{ display: "grid", gap: 8, gridTemplateColumns: `repeat(${Math.min(item.slots, 4)}, minmax(0, 1fr))` }}>
+                      <div className="slot-grid" data-cols={Math.min(item.slots, 4)}>
                         {Array.from({ length: item.slots }, (_, i) => i + 1).map((slot) => {
                           const current = assigned.get(`${item.id}:${slot}`) ?? "";
                           return (

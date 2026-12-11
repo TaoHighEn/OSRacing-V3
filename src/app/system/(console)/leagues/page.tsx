@@ -24,25 +24,25 @@ export default async function SystemLeaguesPage({ searchParams }: { searchParams
           <Empty icon="🎯">還沒有任何聯賽</Empty>
         ) : (
           <div className="table-wrap">
-            <table className="table">
+            <table className="table stack-sm">
               <thead>
                 <tr><th>聯賽</th><th>時間</th><th>比賽項目</th><th>參加隊伍</th><th>建立者</th><th /></tr>
               </thead>
               <tbody>
                 {leagues.map((league, i) => (
                   <tr key={league.id}>
-                    <td>
+                    <td data-label="聯賽">
                       <Link href={`/system/leagues/${league.id}`}><b>{league.name}</b></Link>
                       {league.note && <div className="faint">{league.note}</div>}
                     </td>
-                    <td>
+                    <td data-label="時間">
                       <div>{formatWeekdays(league.weekdays)}</div>
                       <div className="faint">{league.start_time} 開賽</div>
                     </td>
-                    <td>{details[i].items.map((it) => `${it.name}（${it.slots}）`).join("、") || <span className="faint">—</span>}</td>
-                    <td>{details[i].teams.map((t) => t.team_name).join("、") || <span className="faint">—</span>}</td>
-                    <td>{league.creator_name ?? "—"}</td>
-                    <td style={{ textAlign: "right" }}>
+                    <td data-label="比賽項目">{details[i].items.map((it) => `${it.name}（${it.slots}）`).join("、") || <span className="faint">—</span>}</td>
+                    <td data-label="參加隊伍">{details[i].teams.map((t) => t.team_name).join("、") || <span className="faint">—</span>}</td>
+                    <td data-label="建立者">{league.creator_name ?? "—"}</td>
+                    <td data-label="" style={{ textAlign: "right" }}>
                       <div className="row nowrap" style={{ justifyContent: "flex-end" }}>
                       <Link className="button sm" href={`/system/leagues/${league.id}`}>管理</Link>
                       <form action={deleteLeagueSystemAction.bind(null, league.id)}>

@@ -26,20 +26,20 @@ export default async function SystemHome({ searchParams }: { searchParams: Promi
       <section className="card">
         <div className="card-head"><h2>隊伍</h2></div>
         <div className="table-wrap">
-          <table className="table">
+          <table className="table stack-sm">
             <thead>
               <tr><th>隊伍</th><th>帳號</th><th>成員（已綁定 / 全部）</th><th>啟用中聯賽</th><th>待確認</th><th>LINE</th><th>建立時間</th></tr>
             </thead>
             <tbody>
               {teams.map((t) => (
                 <tr key={t.id} className="link-row">
-                  <td><Link href={`/system/teams/${t.id}`}><b>{t.name}</b></Link></td>
-                  <td className="mono">{t.login}</td>
-                  <td>{t.bound} / {t.members}</td>
-                  <td>{t.races}</td>
-                  <td>{t.pending_applications ? <span className="badge pending">{t.pending_applications}</span> : <span className="faint">—</span>}</td>
-                  <td>{t.line_configured ? <span className="badge yes">已設定</span> : <span className="badge no">未設定</span>}</td>
-                  <td className="faint">{formatInstant(t.created_at)}</td>
+                  <td data-label="隊伍"><Link href={`/system/teams/${t.id}`}><b>{t.name}</b></Link></td>
+                  <td data-label="帳號" className="mono">{t.login}</td>
+                  <td data-label="成員（已綁定 / 全部）">{t.bound} / {t.members}</td>
+                  <td data-label="啟用中聯賽">{t.races}</td>
+                  <td data-label="待確認">{t.pending_applications ? <span className="badge pending">{t.pending_applications}</span> : <span className="faint">—</span>}</td>
+                  <td data-label="LINE">{t.line_configured ? <span className="badge yes">已設定</span> : <span className="badge no">未設定</span>}</td>
+                  <td data-label="建立時間" className="faint">{formatInstant(t.created_at)}</td>
                 </tr>
               ))}
             </tbody>

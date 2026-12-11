@@ -40,22 +40,22 @@ export default async function SystemTeamPage({ params, searchParams }: { params:
       <section className="card">
         <div className="card-head"><h2>成員（{members.length}）</h2></div>
         <div className="table-wrap">
-          <table className="table">
+          <table className="table stack-sm">
             <thead><tr><th>成員</th><th>LINE</th><th>入隊方式</th><th>聯賽</th><th>出賽</th></tr></thead>
             <tbody>
               {members.map((m) => {
                 const l = line.get(m.id);
                 return (
                   <tr key={m.id}>
-                    <td><b>{playerLabel(m)}</b>{m.note && <div className="faint">{m.note}</div>}</td>
-                    <td>
+                    <td data-label="成員"><b>{playerLabel(m)}</b>{m.note && <div className="faint">{m.note}</div>}</td>
+                    <td data-label="LINE">
                       {l?.line_user_id
                         ? l.line_followed ? <span className="badge line">已綁定</span> : <span className="badge error">已封鎖</span>
                         : l?.account_id ? <span className="badge pending">等待綁定</span> : <span className="badge no">未綁定</span>}
                     </td>
-                    <td className="faint">{l?.account_id ? "入隊申請" : "舊資料／直接註冊"}</td>
-                    <td>{m.leagues.join("、") || <span className="faint">—</span>}</td>
-                    <td>{m.attended}{m.last_attended && <span className="faint">（最近 {m.last_attended}）</span>}</td>
+                    <td data-label="入隊方式" className="faint">{l?.account_id ? "入隊申請" : "舊資料／直接註冊"}</td>
+                    <td data-label="聯賽">{m.leagues.join("、") || <span className="faint">—</span>}</td>
+                    <td data-label="出賽">{m.attended}{m.last_attended && <span className="faint">（最近 {m.last_attended}）</span>}</td>
                   </tr>
                 );
               })}

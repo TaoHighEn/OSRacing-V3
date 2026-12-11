@@ -44,14 +44,14 @@ export default async function RacesPage({ searchParams }: { searchParams: Promis
           <Empty icon="🎯">本隊還沒有參加聯賽。可以參加下方其他隊伍建立的聯賽，或建立新的聯賽。</Empty>
         ) : (
           <div className="table-wrap">
-            <table className="table">
+            <table className="table stack-sm">
               <thead>
                 <tr><th>聯賽</th><th>時間</th><th>本隊登記</th><th>成員</th><th>下一場</th><th /></tr>
               </thead>
               <tbody>
                 {races.map((race) => (
                   <tr key={race.id} className="link-row">
-                    <td>
+                    <td data-label="聯賽">
                       <Link className="title" href={`/admin/races/${race.id}`} style={{ color: "var(--ink)" }}>{race.name}</Link>
                       <div className="row" style={{ marginTop: 2 }}>
                         {race.active ? <span className="badge yes">啟用</span> : <span className="badge no">停用</span>}
@@ -59,20 +59,20 @@ export default async function RacesPage({ searchParams }: { searchParams: Promis
                         {race.pending_count > 0 && <span className="badge pending">{race.pending_count} 筆申請</span>}
                       </div>
                     </td>
-                    <td>
+                    <td data-label="時間">
                       <div>{formatWeekdays(race.weekdays)}</div>
                       <div className="faint">{race.start_time} 開賽</div>
                     </td>
-                    <td>
+                    <td data-label="本隊登記">
                       <div>{race.notify_time} 開始</div>
                       <div className="faint">截止 {race.signup_deadline ?? "開賽前 30 分"}</div>
                     </td>
-                    <td>
+                    <td data-label="成員">
                       <b>{race.member_count}</b>
                       <div className="faint">{race.line_count} 位已綁 LINE</div>
                     </td>
-                    <td>{race.active ? formatDate(nextOccurrence(race.weekdays, race.start_time, race.signup_deadline, race.bye_dates)) : "—"}</td>
-                    <td style={{ textAlign: "right" }}>
+                    <td data-label="下一場">{race.active ? formatDate(nextOccurrence(race.weekdays, race.start_time, race.signup_deadline, race.bye_dates)) : "—"}</td>
+                    <td data-label="" style={{ textAlign: "right" }}>
                       <Link className="button sm" href={`/admin/races/${race.id}`}>管理</Link>
                     </td>
                   </tr>
@@ -89,24 +89,24 @@ export default async function RacesPage({ searchParams }: { searchParams: Promis
           <Empty icon="📋">沒有其他可參加的聯賽</Empty>
         ) : (
           <div className="table-wrap">
-            <table className="table">
+            <table className="table stack-sm">
               <thead>
                 <tr><th>聯賽</th><th>時間</th><th>建立者</th><th>參加隊伍</th><th /></tr>
               </thead>
               <tbody>
                 {others.map((league) => (
                   <tr key={league.id}>
-                    <td>
+                    <td data-label="聯賽">
                       <Link className="title" href={`/admin/leagues/${league.id}`} style={{ color: "var(--ink)" }}>{league.name}</Link>
                       <div className="faint">{league.item_count} 個項目{league.note ? `・${league.note}` : ""}</div>
                     </td>
-                    <td>
+                    <td data-label="時間">
                       <div>{formatWeekdays(league.weekdays)}</div>
                       <div className="faint">{league.start_time} 開賽</div>
                     </td>
-                    <td>{league.creator_name ?? "—"}</td>
-                    <td>{league.team_count}</td>
-                    <td style={{ textAlign: "right" }}>
+                    <td data-label="建立者">{league.creator_name ?? "—"}</td>
+                    <td data-label="參加隊伍">{league.team_count}</td>
+                    <td data-label="" style={{ textAlign: "right" }}>
                       <form action={joinLeagueAction.bind(null, league.id)}>
                         <button className="sm primary" type="submit">參加</button>
                       </form>
