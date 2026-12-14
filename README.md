@@ -2,7 +2,7 @@
 
 > **版本：V4（聯賽開賽、固定賽程、當日賽事）**，`v4` 分支。Vercel 專案 `osracing_v4`（https://osracingv4.vercel.app），資料庫 Neon `osracing_v4`（2026-12-14 由 V3 複製）。
 > V3（多隊伍＋主隊）仍在線上：Vercel 專案 `osracing_v3`（https://osracingv3.vercel.app），資料庫 Neon `neondb`，原始碼為 git tag `v3`。
-> 一個 LINE 官方帳號只能接一個版本：在 V4 填入金鑰後 Webhook 會改指向 V4，請同時清除 V3 的同一組金鑰，避免重複推播。
+> 一個 LINE 官方帳號只能接一個版本：在 V4 填入金鑰並按「立即更新 Webhook」後才會改接 V4，請同時清除 V3 的同一組金鑰，避免重複推播。
 > 單隊伍版 V2 在 `D:\ProjectFolder\OSRacing_V2`，Vercel 專案 `osracing_v2`（https://osracingv2.vercel.app），資料庫 Neon `osracing_v2`。
 > OSRacing 的 LINE 官方帳號目前接在 V2；V3 的 OSRacing 隊尚未設定 LINE 金鑰。
 
