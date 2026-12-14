@@ -173,6 +173,17 @@ export function status(app: Application | null, teamBasicId: string | null): Lin
   return flex(`主隊：${app.team_name}（${label}）`, bubble({ header: header("我的主隊", app.team_name, color), body, footer }));
 }
 
+export function rejectedNotice(teamName: string): LineMessage {
+  return flex(
+    `「${teamName}」婉拒了你的入隊申請`,
+    bubble({
+      header: header("入隊申請結果", teamName, C.grey),
+      body: [t("主隊婉拒了你的入隊申請。", { weight: "bold" }), t("可以重新選擇其他主隊。", { color: C.muted })],
+      footer: [postbackButton("選擇主隊", { a: "teams" }, "primary", C.brand, "隊伍")],
+    }),
+  );
+}
+
 export function applyResult(result: ApplyResult): LineMessage {
   switch (result.kind) {
     case "applied":
@@ -223,6 +234,17 @@ export function adminText(value: string): LineMessage {
   return { type: "text", text: value, quickReply: quickReply([["📥 待確認申請", "待確認申請"], ["🏠 隊伍狀況", "隊伍狀況"], ...MENU]) };
 }
 
-export function adminNewApplication(name: string, teamName: string, pendingForTeam: number): LineMessage {
-  return adminText(`📥 新的入隊申請\n${name} 申請加入「${teamName}」\n${teamName} 目前有 ${pendingForTeam} 筆待確認。`);
+export function adminNewApplication(
+  name: string,
+  teamName: string,
+  pendingForTeam: number,
+  push: { sent: string[]; failed: string[] },
+): LineMessage {
+  const officers = push.sent.length ? `已請 ${push.sent.join("、")} 確認。` : `⚠️ 隊長沒有收到 LINE（${push.failed.join("、")}），需由該隊在主控台確認。`;
+  return adminText(`📥 新的入隊申請\n${name} 申請加入「${teamName}」\n${officers}\n${teamName} 目前有 ${pendingForTeam} 筆待確認。`);
+}
+
+/** 隊長／副隊長回覆後，回報給系統管理員的結果。 */
+export function adminDecision(name: string, teamName: string, approved: boolean, by: string): LineMessage {
+  return adminText(`${approved ? "✅ 入隊核准" : "❌ 入隊婉拒"}\n${name} → 「${teamName}」\n由 ${by} 決定，已通知申請人。`);
 }

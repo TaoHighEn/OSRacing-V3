@@ -15,7 +15,7 @@ export default async function SystemHome({ searchParams }: { searchParams: Promi
 
   return (
     <>
-      <PageHead title="總覽" subtitle="所有隊伍的狀況。入隊申請由各隊在自己的主控台確認。" />
+      <PageHead title="總覽" subtitle="所有隊伍的狀況。入隊申請由各隊隊長在 LINE 或主控台確認。" />
       <FlashMessage flash={flash} />
       <div className="grid grid-3">
         <div className="stat"><span className="label">隊伍</span><span className="value">{teams.length}</span></div>

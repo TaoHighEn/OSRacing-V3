@@ -45,6 +45,8 @@ export type Player = {
   name: string;
   nickname: string;
   note: string;
+  /** 等級，目前由隊伍手動輸入，資料來源待定。 */
+  level: string;
   line_user_id: string | null;
   line_display_name: string;
   line_followed: boolean;
@@ -91,10 +93,4 @@ export async function setSetting(key: string, value: string): Promise<void> {
   await sql`
     INSERT INTO settings (key, value) VALUES (${key}, ${value})
     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
-}
-
-export async function listByeDates(raceId: string): Promise<string[]> {
-  const rows = await sql<{ bye_date: string }[]>`
-    SELECT bye_date::text AS bye_date FROM race_bye_dates WHERE race_id = ${raceId} ORDER BY bye_date`;
-  return rows.map((row) => row.bye_date);
 }

@@ -21,7 +21,7 @@ export default async function PlayersPage({ searchParams }: { searchParams: Prom
   const flash = await searchParams;
   const [players, races] = await Promise.all([
     sql<(Player & { account_id: string | null; race_names: string[]; pending_names: string[] })[]>`
-      SELECT p.account_id, p.id, p.team_id, p.name, p.nickname, p.note, p.line_user_id, p.line_display_name, p.line_followed, p.registered_at,
+      SELECT p.account_id, p.id, p.team_id, p.name, p.nickname, p.note, p.level, p.line_user_id, p.line_display_name, p.line_followed, p.registered_at,
         ARRAY(SELECT r.name FROM race_players rp JOIN races r ON r.id = rp.race_id
               WHERE rp.player_id = p.id ORDER BY r.id) AS race_names,
         ARRAY(SELECT r.name FROM race_join_requests jr JOIN races r ON r.id = jr.race_id
@@ -42,7 +42,7 @@ export default async function PlayersPage({ searchParams }: { searchParams: Prom
           <div className="table-wrap">
             <table className="table stack-sm">
               <thead>
-                <tr><th>成員</th><th>LINE</th><th>聯賽</th><th>綁定時間</th></tr>
+                <tr><th>成員</th><th>等級</th><th>LINE</th><th>聯賽</th><th>綁定時間</th></tr>
               </thead>
               <tbody>
                 {players.map((p) => (
@@ -56,6 +56,7 @@ export default async function PlayersPage({ searchParams }: { searchParams: Prom
                         </div>
                       </Link>
                     </td>
+                    <td data-label="等級">{p.level || <span className="faint">—</span>}</td>
                     <td data-label="LINE">
                       <LineBadge player={p} />
                       {p.line_display_name && <div className="faint">{p.line_display_name}</div>}
@@ -84,6 +85,7 @@ export default async function PlayersPage({ searchParams }: { searchParams: Prom
               <div className="fields">
                 <label className="field"><span>姓名</span><input type="text" name="name" required maxLength={20} /></label>
                 <label className="field"><span>綽號</span><input type="text" name="nickname" maxLength={20} /></label>
+                <label className="field"><span>等級</span><input type="text" name="level" maxLength={20} /></label>
               </div>
               <label className="field"><span>備註（會顯示在 LINE 成員介紹）</span><input type="text" name="note" maxLength={60} /></label>
               {races.length > 0 && (

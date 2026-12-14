@@ -71,21 +71,6 @@ export function dailySendInstant(date: string, notifyTime: string = DAILY_SEND_T
   return toInstant(date, notifyTime);
 }
 
-/** 下一個 10:00 例行喚醒在哪一天。 */
-export function nextSendDate(now: Date = new Date()): string {
-  const today = taipeiNow(now).date;
-  return now < dailySendInstant(today) ? today : addDays(today, 1);
-}
-
-/** 從 from 起，賽事下一個要發送的比賽日（跳過輪空日）。一年內都沒有則回傳 null。 */
-export function nextRaceSendDate(weekdays: number[], byeDates: string[], from: string): string | null {
-  for (let i = 0; i <= 366; i++) {
-    const date = addDays(from, i);
-    if (weekdays.includes(weekdayOf(date)) && !byeDates.includes(date)) return date;
-  }
-  return null;
-}
-
 /** 截止時間若不晚於當天的發送時間，選手來不及收到通知。 */
 export function deadlineAllowsDailySend(startTime: string, signupDeadline: string | null, notifyTime: string = DAILY_SEND_TIME): boolean {
   const anyDate = "2026-01-01";
@@ -101,43 +86,6 @@ export function validateSignupTimes(startTime: string, notifyTime: string, signu
     return `登記截止時間（${signupDeadline ?? "開賽前 30 分鐘"}）必須晚於登記開始時間 ${notifyTime}`;
   }
   return null;
-}
-
-/**
- * 這個聯賽（某隊）下一次發送登記通知的時間點，必須晚於 now。跳過輪空日。一年內沒有則回傳 null。
- * 時鐘用它決定下一次醒來的時間。
- */
-export function nextNotifyInstant(weekdays: number[], byeDates: string[], notifyTime: string, now: Date = new Date()): Date | null {
-  const today = taipeiNow(now).date;
-  for (let i = 0; i <= 366; i++) {
-    const date = addDays(today, i);
-    if (!weekdays.includes(weekdayOf(date)) || byeDates.includes(date)) continue;
-    const at = dailySendInstant(date, notifyTime);
-    if (at > now) return at;
-  }
-  return null;
-}
-
-/** 尚未截止、且不是輪空日的最近一個比賽日。 */
-export function nextOccurrence(
-  weekdays: number[],
-  startTime: string,
-  signupDeadline: string | null,
-  byeDates: string[] = [],
-  now: Date = new Date(),
-): string {
-  const today = taipeiNow(now).date;
-  for (let i = 0; i <= 366; i++) {
-    const date = addDays(today, i);
-    if (
-      weekdays.includes(weekdayOf(date)) &&
-      !byeDates.includes(date) &&
-      eventDeadline(date, startTime, signupDeadline) > now
-    ) {
-      return date;
-    }
-  }
-  throw new Error("一年內沒有可舉辦的比賽日");
 }
 
 /** YYYY-MM-DD 且是真實存在的日期（例如 02-30 不算）。 */

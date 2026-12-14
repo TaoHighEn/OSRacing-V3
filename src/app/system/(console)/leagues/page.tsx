@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ConfirmButton } from "@/app/admin/ui";
 import { Empty, FlashMessage, LeagueFields, PageHead, type Flash } from "@/app/admin/shared";
 import { Icon } from "@/components/icons";
+import { LeagueStatusBadge } from "@/components/match";
 import { formatWeekdays } from "@/lib/dates";
 import { listItems, listLeagueTeams, listLeagues } from "@/lib/leagues";
 import { requireSystemAdmin } from "@/lib/system";
@@ -17,7 +18,7 @@ export default async function SystemLeaguesPage({ searchParams }: { searchParams
 
   return (
     <>
-      <PageHead title="聯賽" subtitle="所有隊伍共用的聯賽。系統管理員可以建立、修改與刪除任何聯賽；隊伍管理員只能刪除自己建立的聯賽。" />
+      <PageHead title="聯賽" subtitle="聯賽的建立、賽制與開賽都在這裡。待開賽時各隊可以參加；開賽後賽程固定，比賽項目與參加隊伍不能再變更。" />
       <FlashMessage flash={flash} />
       <section className="card">
         {leagues.length === 0 ? (
@@ -26,7 +27,7 @@ export default async function SystemLeaguesPage({ searchParams }: { searchParams
           <div className="table-wrap">
             <table className="table stack-sm">
               <thead>
-                <tr><th>聯賽</th><th>時間</th><th>比賽項目</th><th>參加隊伍</th><th>建立者</th><th /></tr>
+                <tr><th>聯賽</th><th>時間</th><th>比賽項目</th><th>參加隊伍</th><th>狀態</th><th /></tr>
               </thead>
               <tbody>
                 {leagues.map((league, i) => (
@@ -41,13 +42,13 @@ export default async function SystemLeaguesPage({ searchParams }: { searchParams
                     </td>
                     <td data-label="比賽項目">{details[i].items.map((it) => `${it.name}（${it.slots}）`).join("、") || <span className="faint">—</span>}</td>
                     <td data-label="參加隊伍">{details[i].teams.map((t) => t.team_name).join("、") || <span className="faint">—</span>}</td>
-                    <td data-label="建立者">{league.creator_name ?? "—"}</td>
+                    <td data-label="狀態"><LeagueStatusBadge status={league.status} /></td>
                     <td data-label="" style={{ textAlign: "right" }}>
                       <div className="row nowrap" style={{ justifyContent: "flex-end" }}>
-                      <Link className="button sm" href={`/system/leagues/${league.id}`}>管理</Link>
-                      <form action={deleteLeagueSystemAction.bind(null, league.id)}>
+                      <Link className="button sm" href={`/system/leagues/${league.id}`}>{league.status === "pending" ? "管理與開賽" : "賽程"}</Link>
+                      {league.status === "pending" && <form action={deleteLeagueSystemAction.bind(null, league.id)}>
                         <ConfirmButton className="sm danger" message={`確定要刪除「${league.name}」嗎？${details[i].teams.length} 個參加的隊伍都會受影響。`}>刪除</ConfirmButton>
-                      </form>
+                      </form>}
                       </div>
                     </td>
                   </tr>
@@ -62,7 +63,7 @@ export default async function SystemLeaguesPage({ searchParams }: { searchParams
         <div className="card-head">
           <div>
             <h2><Icon name="plus" size={16} /> 建立聯賽</h2>
-            <p>只填聯賽資訊；建立後再新增比賽項目。系統建立的聯賽不會自動讓任何隊伍參加，各隊在自己的「聯賽」頁按「參加」。</p>
+            <p>只填聯賽資訊；建立後再新增比賽項目。各隊在自己的「聯賽」頁加入，到齊後再開賽。</p>
           </div>
         </div>
         <div className="card-body">

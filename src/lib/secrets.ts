@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
 const scryptAsync = promisify(scrypt) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
@@ -52,6 +52,17 @@ export function decryptSecret(stored: string | null): string | null {
   } catch {
     return null;
   }
+}
+
+/** 給 LINE 推播連結用的簽章（與加密金鑰同一份材料、不同用途）。 */
+export function signLink(payload: string): string {
+  return createHmac("sha256", key()).update(`link:${payload}`).digest("base64url");
+}
+
+export function verifyLink(payload: string, signature: string): boolean {
+  const a = Buffer.from(signature);
+  const b = Buffer.from(signLink(payload));
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /** 畫面上只顯示末四碼。 */

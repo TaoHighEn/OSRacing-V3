@@ -3,6 +3,7 @@ import { Icon } from "@/components/icons";
 import { formatDate, formatInstant, taipeiNow } from "@/lib/dates";
 import type { EventPlayer } from "@/lib/entries";
 import type { EventView } from "@/lib/events";
+import { versus, venueText } from "@/lib/matches";
 import { rosterUrl } from "@/lib/urls";
 import { adminRespond, remindEvent } from "./actions";
 import { ConfirmButton } from "./ui";
@@ -106,6 +107,7 @@ export function EventCard({
         <StatusBadge event={event} />
       </div>
       <div className="card-body">
+        {event.opponent && <div style={{ marginBottom: 6 }}><b>{versus(event)}</b><div className="muted">📍 {venueText(event)}</div></div>}
         {event.note && <div className="muted" style={{ marginBottom: 6 }}>📝 {event.note}</div>}
         <div className="faint">
           {event.notified_at
@@ -128,7 +130,7 @@ export function EventCard({
         <a className="button sm" href={url} target="_blank" rel="noreferrer">
           <Icon name="link" size={15} /> {open ? "唯讀參加名單" : "最終名單"}
         </a>
-        {event.race_id && event.event_date >= taipeiNow().date && (
+        {event.race_id && (event.match_id || event.event_date >= taipeiNow().date) && (
           <a className="button sm" href={`/admin/events/${event.id}/lineup`}>
             <Icon name="users" size={15} /> 排定出賽
           </a>

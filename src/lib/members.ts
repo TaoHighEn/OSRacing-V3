@@ -9,6 +9,7 @@ export type MemberSummary = {
   name: string;
   nickname: string;
   note: string;
+  level: string;
   leagues: string[];
   attended: number;
   last_attended: string | null;
@@ -17,7 +18,7 @@ export type MemberSummary = {
 /** 出賽次數只算已截止、且回覆「參加」的場次。 */
 function select(where: ReturnType<typeof sql>) {
   return sql<MemberSummary[]>`
-    SELECT p.id, p.team_id, t.name AS team_name, p.name, p.nickname, p.note,
+    SELECT p.id, p.team_id, t.name AS team_name, p.name, p.nickname, p.note, p.level,
       ARRAY(SELECT r.name FROM race_players rp JOIN races r ON r.id = rp.race_id
             WHERE rp.player_id = p.id AND r.active ORDER BY r.id) AS leagues,
       (SELECT count(*)::int FROM entries en JOIN race_events e ON e.id = en.event_id

@@ -6,6 +6,7 @@ import { listTeamApplications } from "@/lib/accounts";
 import { formatInstant } from "@/lib/dates";
 import { playerLabel, sql } from "@/lib/db";
 import { listMembers } from "@/lib/members";
+import { getTeamProfile, listOfficers, ROLE_LABEL } from "@/lib/officers";
 import { requireSystemAdmin } from "@/lib/system";
 import { RICH_MENU_ITEMS, teamRichMenuStatus } from "@/lib/richmenu";
 import { getLineChannel, getTeam } from "@/lib/teams";
@@ -19,7 +20,7 @@ export default async function SystemTeamPage({ params, searchParams }: { params:
   const flash = await searchParams;
   const team = await getTeam(id);
   if (!team) notFound();
-  const [members, lines, pending, races, channel, menu] = await Promise.all([
+  const [members, lines, pending, races, channel, menu, profile, officers] = await Promise.all([
     listMembers(team.id),
     sql<{ id: string; line_user_id: string | null; line_followed: boolean; account_id: string | null }[]>`
       SELECT id, line_user_id, line_followed, account_id FROM players WHERE team_id = ${team.id}`,
@@ -29,6 +30,8 @@ export default async function SystemTeamPage({ params, searchParams }: { params:
       FROM races r WHERE r.team_id = ${team.id} ORDER BY r.id`,
     getLineChannel(team.id),
     teamRichMenuStatus(team.id),
+    getTeamProfile(team.id),
+    listOfficers(team.id),
   ]);
   const line = new Map(lines.map((l) => [l.id, l]));
 
@@ -38,16 +41,28 @@ export default async function SystemTeamPage({ params, searchParams }: { params:
       <FlashMessage flash={flash} />
 
       <section className="card">
+        <div className="card-head"><h2>隊長與主店</h2></div>
+        <div className="card-body stack">
+          {officers.length === 0 && <div><span className="badge pending">尚未設定隊長</span></div>}
+          {officers.map((o) => (
+            <div key={o.role}>{ROLE_LABEL[o.role]}：<b>{o.label}</b> {!o.reachable && <span className="badge error">收不到 LINE 通知</span>}</div>
+          ))}
+          <div>主店：{[profile.venue_name, profile.venue_address].filter(Boolean).join("・") || <span className="faint">未填寫</span>}</div>
+        </div>
+      </section>
+
+      <section className="card">
         <div className="card-head"><h2>成員（{members.length}）</h2></div>
         <div className="table-wrap">
           <table className="table stack-sm">
-            <thead><tr><th>成員</th><th>LINE</th><th>入隊方式</th><th>聯賽</th><th>出賽</th></tr></thead>
+            <thead><tr><th>成員</th><th>等級</th><th>LINE</th><th>入隊方式</th><th>聯賽</th><th>出賽</th></tr></thead>
             <tbody>
               {members.map((m) => {
                 const l = line.get(m.id);
                 return (
                   <tr key={m.id}>
                     <td data-label="成員"><b>{playerLabel(m)}</b>{m.note && <div className="faint">{m.note}</div>}</td>
+                    <td data-label="等級">{m.level || <span className="faint">—</span>}</td>
                     <td data-label="LINE">
                       {l?.line_user_id
                         ? l.line_followed ? <span className="badge line">已綁定</span> : <span className="badge error">已封鎖</span>

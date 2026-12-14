@@ -2,6 +2,7 @@ import { requireAdmin } from "@/lib/auth";
 import { fetchBotInfo, fetchQuota, getWebhook, isDryRun } from "@/lib/line";
 import { playerLabel, sql } from "@/lib/db";
 import { maskSecret } from "@/lib/secrets";
+import { getTeamProfile, listOfficers, ROLE_LABEL, VENUE_ADDRESS_MAX, VENUE_NAME_MAX } from "@/lib/officers";
 import { getLineChannel, LOGIN_PATTERN, PASSWORD_MIN, TEAM_NAME_MAX } from "@/lib/teams";
 import { defaultWebhookUrl, webhookUrlFor } from "@/lib/urls";
 import {
@@ -9,6 +10,8 @@ import {
   clearLineSettingsAction,
   renameTeamAction,
   saveLineSettingsAction,
+  saveOfficersAction,
+  saveVenueAction,
   sendTestMessage,
   syncWebhook,
 } from "../actions";
@@ -32,14 +35,24 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   }
 
   const expected = webhookUrlFor(channel);
-  const [webhook, bot, quota, players] = await Promise.all([
+  const [webhook, bot, quota, players, profile, officers, members, friends] = await Promise.all([
     attempt(() => getWebhook(channel)),
     attempt(() => fetchBotInfo(channel)),
     attempt(() => fetchQuota(channel)),
     sql<{ id: string; name: string; nickname: string }[]>`
       SELECT id, name, nickname FROM players
       WHERE team_id = ${team.id} AND line_user_id IS NOT NULL AND line_followed ORDER BY name, id`,
+    getTeamProfile(team.id),
+    listOfficers(team.id),
+    sql<{ id: string; name: string; nickname: string; reachable: boolean }[]>`
+      SELECT id, name, nickname, (line_user_id IS NOT NULL AND line_followed) AS reachable
+      FROM players WHERE team_id = ${team.id} ORDER BY name, id`,
+    sql<{ line_user_id: string; display_name: string }[]>`
+      SELECT line_user_id, display_name FROM team_line_friends WHERE team_id = ${team.id} AND followed ORDER BY display_name`,
   ]);
+  const memberOptions = members.map((m) => (
+    <option key={m.id} value={m.id}>{playerLabel(m)}{m.reachable ? "" : "（未綁定 LINE，收不到通知）"}</option>
+  ));
   const inSync = webhook.value?.endpoint === expected;
   const addFriend = bot.value ? `https://line.me/R/ti/p/${encodeURIComponent(bot.value.basicId)}` : null;
   const pct = quota.value?.limit ? Math.min(100, (quota.value.used / quota.value.limit) * 100) : 0;
@@ -50,6 +63,75 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       <PageHead title="設定" subtitle="隊伍資料與 LINE Bot。每個隊伍使用自己的 LINE 官方帳號（Messaging API Channel）。" />
       <FlashMessage flash={flash} />
       {isDryRun() && <div className="alert warn">本機模擬模式（LINE_DRY_RUN=1）：不會呼叫 LINE，訊息會出現在「LINE 模擬器」。</div>}
+
+      <div className="grid grid-2">
+        <section className="card">
+          <div className="card-head">
+            <div>
+              <h2>隊長與副隊長</h2>
+              <p>新隊員申請、雙方排賽與戰績確認都會透過本隊 LINE 傳給隊長、副隊長。</p>
+            </div>
+          </div>
+          <form action={saveOfficersAction}>
+            <div className="card-body">
+              <div className={`alert ${officers.some((o) => o.reachable) ? "info" : "warn"}`}>
+                <span>
+                  {officers.length === 0
+                    ? "目前沒有隊長。請指定隊長，或填寫機器人擁有人，否則沒有人會收到通知。"
+                    : `目前通知對象：${officers.map((o) => `${ROLE_LABEL[o.role]} ${o.label}${o.reachable ? "" : "（收不到通知）"}`).join("、")}`}
+                </span>
+              </div>
+              <div className="fields">
+                <label className="field">
+                  <span>隊長</span>
+                  <select name="captain_id" defaultValue={profile.captain_player_id ?? ""}>
+                    <option value="">未指定（由機器人擁有人擔任）</option>
+                    {memberOptions}
+                  </select>
+                </label>
+                <label className="field">
+                  <span>副隊長</span>
+                  <select name="vice_id" defaultValue={profile.vice_captain_player_id ?? ""}>
+                    <option value="">不指定</option>
+                    {memberOptions}
+                  </select>
+                </label>
+              </div>
+              <label className="field">
+                <span>機器人擁有人的 LINE User ID</span>
+                <input type="text" name="owner_line_user_id" list="line-friends" defaultValue={profile.owner_line_user_id ?? ""} maxLength={33} placeholder="U 開頭，共 33 碼" autoComplete="off" />
+                <small>沒有指定隊長時使用。LINE 不提供查詢，請到 LINE Developers → 本隊 Channel → Basic settings → Your user ID 複製，也可以從本隊好友選擇。本人需加入本隊官方帳號好友。</small>
+              </label>
+              <datalist id="line-friends">
+                {friends.map((f) => <option key={f.line_user_id} value={f.line_user_id}>{f.display_name}</option>)}
+              </datalist>
+            </div>
+            <div className="card-foot"><button type="submit" className="primary">儲存隊長設定</button></div>
+          </form>
+        </section>
+
+        <section className="card">
+          <div className="card-head">
+            <div>
+              <h2>主店</h2>
+              <p>本隊擔任主隊時的比賽地點，會顯示在賽程、LINE 通知與當日賽事。</p>
+            </div>
+          </div>
+          <form action={saveVenueAction}>
+            <div className="card-body">
+              <label className="field">
+                <span>店名</span>
+                <input type="text" name="venue_name" defaultValue={profile.venue_name} maxLength={VENUE_NAME_MAX} />
+              </label>
+              <label className="field">
+                <span>地址</span>
+                <input type="text" name="venue_address" defaultValue={profile.venue_address} maxLength={VENUE_ADDRESS_MAX} placeholder="例如：台北市信義區松高路 1 號" />
+              </label>
+            </div>
+            <div className="card-foot"><button type="submit" className="primary">儲存主店</button></div>
+          </form>
+        </section>
+      </div>
 
       <div className="grid grid-2">
         <section className="card">

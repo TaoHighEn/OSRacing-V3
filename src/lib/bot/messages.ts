@@ -6,6 +6,7 @@ import type { JoinResult, RaceForUser } from "../memberships";
 import type { Counts, EventSummary, OpenEventForPlayer } from "../rsvp";
 import { expiredText } from "../rsvp";
 import type { LineMessage } from "../line";
+import { versus, venueText, type EventMatch } from "../matches";
 import { rosterUrl } from "../urls";
 import { encodePostback, type Postback } from "./postback";
 
@@ -241,7 +242,7 @@ function raceBubble(race: RaceForUser): Node {
       row("比賽日", formatWeekdays(race.weekdays)),
       row("開賽", race.start_time),
       row("截止", race.signup_deadline ?? "開賽前 30 分"),
-      row("下一場", race.next_date ? formatDate(race.next_date) : "尚未排定"),
+      row("下一場", race.next_date ? `${formatDate(race.next_date)} vs ${race.next_opponent}` : "尚未排定"),
       row("成員", `${race.member_count} 人`),
       ...(race.note ? [t(`📝 ${race.note}`, { color: C.muted, size: "xs", margin: "md" })] : []),
     ],
@@ -321,6 +322,7 @@ function eventBubble(event: EventSummary, current: "yes" | "no" | null | undefin
       row("日期", formatDate(event.event_date)),
       row("開賽", event.start_time),
       row("截止", formatInstant(event.deadline_at)),
+      ...(event.opponent ? [row("對戰", versus(event)), row("地點", venueText(event))] : []),
       ...(event.note ? [t(`📝 ${event.note}`, { color: C.muted, size: "xs", margin: "md" })] : []),
       ...statusLine,
     ],
@@ -465,7 +467,7 @@ function shortDate(date: string): string {
 export const MEMBERS_PER_PAGE = 6;
 
 function memberRow(m: MemberSummary): Node {
-  const meta = [m.leagues.join("・") || "未加入聯賽", `出賽 ${m.attended} 場`].join("　");
+  const meta = [m.leagues.join("・") || "未加入聯賽", `出賽 ${m.attended} 場`, ...(m.level ? [`等級 ${m.level}`] : [])].join("　");
   return {
     type: "box",
     layout: "horizontal",
@@ -561,6 +563,7 @@ export function memberCard(m: MemberDetail, own: boolean): LineMessage {
               contents: [
                 t(m.name, { weight: "bold", size: "lg" }),
                 t(m.nickname ? `綽號：${m.nickname}` : "未填綽號", { color: C.muted, size: "xs" }),
+                ...(m.level ? [t(`等級：${m.level}`, { color: C.muted, size: "xs" })] : []),
               ],
             },
           ],
@@ -632,6 +635,7 @@ export type LineupNotice = {
   note: string;
   /** 收件者自己被排到的項目。 */
   mine: string[];
+  match: EventMatch;
   lineup: { item: string; players: string[] }[];
 };
 
@@ -656,6 +660,7 @@ export function lineupNotice(n: LineupNotice): LineMessage {
       header: header("出賽安排", n.raceName),
       body: [
         t(`${n.date} ${n.startTime} 開賽`, { color: C.muted }),
+        ...(n.match.opponent ? [t(versus(n.match), { weight: "bold" }), t(`📍 ${venueText(n.match)}`, { color: C.muted, size: "xs" })] : []),
         ...(n.note ? [t(`📝 ${n.note}`, { color: C.muted, size: "xs" })] : []),
         pill(`你的項目：${n.mine.join("、") || "—"}`, C.brand),
         separator(),

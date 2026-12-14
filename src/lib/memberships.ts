@@ -1,4 +1,4 @@
-import { formatDate, nextOccurrence } from "./dates";
+import { formatDate, taipeiNow } from "./dates";
 import { sql, type Race } from "./db";
 
 export type RequestStatus = "pending" | "approved" | "rejected";
@@ -7,28 +7,29 @@ export type RaceForUser = Race & {
   member: boolean;
   request_status: RequestStatus | null;
   member_count: number;
-  bye_dates: string[];
+  /** 賽程上的下一場；尚未開賽或已打完時為 null。 */
   next_date: string | null;
+  next_opponent: string | null;
 };
 
-/** 給 Bot 與 API：所有啟用中的聯賽，以及這位成員在每個聯賽的狀態。 */
+/** 給 Bot 與 API：所有啟用中、還沒完賽的聯賽，以及這位成員在每個聯賽的狀態。 */
 export async function listRacesForPlayer(teamId: string, playerId: string | null, now: Date = new Date()): Promise<RaceForUser[]> {
-  const rows = await sql<Omit<RaceForUser, "next_date">[]>`
+  return sql<RaceForUser[]>`
     SELECT r.id, r.team_id, r.league_id, r.notify_time, r.name, r.weekdays, r.start_time, r.signup_deadline, r.note, r.active,
       EXISTS (SELECT 1 FROM race_players rp WHERE rp.race_id = r.id AND rp.player_id = ${playerId}) AS member,
       (SELECT jr.status FROM race_join_requests jr WHERE jr.race_id = r.id AND jr.player_id = ${playerId}) AS request_status,
       (SELECT count(*)::int FROM race_players rp WHERE rp.race_id = r.id) AS member_count,
-      ARRAY(SELECT b.bye_date::text FROM race_bye_dates b WHERE b.race_id = r.id) AS bye_dates
-    FROM races r WHERE r.team_id = ${teamId} AND r.active ORDER BY r.id`;
-  return rows.map((race) => {
-    let next: string | null = null;
-    try {
-      next = nextOccurrence(race.weekdays, race.start_time, race.signup_deadline, race.bye_dates, now);
-    } catch {
-      next = null;
-    }
-    return { ...race, next_date: next };
-  });
+      next.next_date, next.next_opponent
+    FROM races r JOIN leagues l ON l.id = r.league_id AND l.status <> 'finished'
+    LEFT JOIN LATERAL (
+      SELECT d.match_date::text AS next_date, o.name AS next_opponent
+      FROM league_rounds d
+      JOIN league_matches m ON m.round_id = d.id AND r.team_id IN (m.home_team_id, m.away_team_id)
+      JOIN teams o ON o.id = CASE WHEN m.home_team_id = r.team_id THEN m.away_team_id ELSE m.home_team_id END
+      WHERE d.league_id = r.league_id AND d.match_date >= ${taipeiNow(now).date}
+      ORDER BY d.match_date LIMIT 1
+    ) next ON TRUE
+    WHERE r.team_id = ${teamId} AND r.active ORDER BY r.id`;
 }
 
 export type JoinResult =

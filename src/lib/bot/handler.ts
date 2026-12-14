@@ -1,14 +1,17 @@
 import { autoBindFriend, recordFriend } from "../accounts";
+import { decideAndNotify } from "../application-flow";
 import { sql } from "../db";
 import type { LineMessage } from "../line";
 import { fetchProfile } from "../line";
 import { getMember, listMembers } from "../members";
+import { findOfficer, ROLE_LABEL } from "../officers";
 import { leaveRace, listRacesForPlayer, requestJoin } from "../memberships";
 import { findPlayerByLineUser } from "../players";
 import { listOpenEventsForPlayer, respondToEvent } from "../rsvp";
 import { addFriendUrl, getBasicId, prefilledMessageUrl } from "../system";
 import { getTeam, listTeams, type LineChannel, type Team } from "../teams";
 import type { Player } from "../db";
+import * as O from "./match-messages";
 import * as M from "./messages";
 import { decodePostback } from "./postback";
 
@@ -149,9 +152,25 @@ async function onText(ctx: Ctx, raw: string): Promise<LineMessage[]> {
   return [M.help(ctx.team.name)];
 }
 
+/** 隊長、副隊長在 LINE 上審核入隊申請。機器人擁有人代理隊長時可能還不是隊員，所以不要求已綁定。 */
+async function decideApplicant(ctx: Ctx, applicationId: string, approve: boolean): Promise<LineMessage[]> {
+  const officer = await findOfficer(ctx.team.id, ctx.userId);
+  if (!officer) return [O.officerOnly()];
+  const result = await decideAndNotify(ctx.team, applicationId, approve, `${ROLE_LABEL[officer.role]} ${officer.label}`);
+  switch (result.kind) {
+    case "decided":
+      return [O.applicationDecided(result.decision.name, approve, result.note)];
+    case "already":
+      return [O.applicationAlready(result.name, result.status, result.decidedBy)];
+    case "not_found":
+      return [M.text("找不到這筆入隊申請。")];
+  }
+}
+
 async function onPostback(ctx: Ctx, raw: string): Promise<LineMessage[]> {
   const data = decodePostback(raw);
   if (!data) return [M.help(ctx.team.name)];
+  if (data.a === "app_decide") return decideApplicant(ctx, data.i, data.s === "yes");
   const { player, justBound } = await bindIfPossible(ctx);
   if (!player) return notMember(ctx);
   if (justBound) return M.welcome(player, ctx.team.name, true);

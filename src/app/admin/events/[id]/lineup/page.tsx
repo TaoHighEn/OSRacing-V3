@@ -4,7 +4,8 @@ import { Icon } from "@/components/icons";
 import { requireAdmin } from "@/lib/auth";
 import { formatDate, formatInstant } from "@/lib/dates";
 import { getLineup, getLineupEvent, listCandidates, listItems } from "@/lib/leagues";
-import { saveLineupAction, sendLineupAction } from "../../../actions";
+import { versus, venueText } from "@/lib/matches";
+import { saveLineupAction, sendLineupAction, submitLineupAction } from "../../../actions";
 import { Empty, FlashMessage, PageHead, type Flash } from "../../../shared";
 import { ConfirmButton } from "../../../ui";
 
@@ -34,12 +35,15 @@ export default async function LineupPage({
   const people = new Set(lineup.map((l) => l.player_id));
   const reachable = candidates.filter((c) => people.has(c.id) && c.has_line).length;
 
+  // 雙方排賽交換後就固定，要換人需請系統管理員退回。
+  const locked = event.match_status !== null && event.match_status !== "scheduled";
+
   return (
     <>
       <PageHead
         crumb={<Link href={`/admin/races/${event.race_id}`}>{event.race_name}</Link>}
         title={`${formatDate(event.event_date)} 出賽安排`}
-        subtitle={`${event.start_time} 開賽${event.closed_at ? "・登記已截止" : "・登記中"}・可排回覆「參加」的 ${candidates.length} 位成員`}
+        subtitle={`${event.start_time} 開賽${event.closed_at ? "・登記已截止" : "・登記中"}${event.opponent ? `・${versus(event)}・📍 ${venueText(event)}` : ""}`}
       />
       <FlashMessage flash={flash} />
 
@@ -47,7 +51,7 @@ export default async function LineupPage({
         <section className="card">
           <Empty icon="🎯">
             這個聯賽還沒有比賽項目。<br />
-            <Link href={`/admin/leagues/${event.league_id}`}>到聯賽資訊新增項目</Link>
+            比賽項目由系統管理員設定。
           </Empty>
         </section>
       ) : (
@@ -57,7 +61,7 @@ export default async function LineupPage({
               <div className="card-head">
                 <div>
                   <h2>排定上場人員</h2>
-                  <p>同一個項目不可重複排同一人；不同項目可以排同一人。只有本隊看得到。</p>
+                  <p>同一個項目不可重複排同一人；不同項目可以排同一人。送出前只有本隊看得到。{event.closed_at ? "登記已截止，可排所有聯賽成員。" : "登記截止前只能排回覆「參加」的成員。"}</p>
                 </div>
               </div>
               <form action={saveLineupAction.bind(null, event.id)}>
@@ -72,10 +76,10 @@ export default async function LineupPage({
                         {Array.from({ length: item.slots }, (_, i) => i + 1).map((slot) => {
                           const current = assigned.get(`${item.id}:${slot}`) ?? "";
                           return (
-                            <select key={slot} name={`slot_${item.id}_${slot}`} defaultValue={current} aria-label={`${item.name} 第 ${slot} 位`}>
+                            <select key={slot} name={`slot_${item.id}_${slot}`} defaultValue={current} disabled={locked} aria-label={`${item.name} 第 ${slot} 位`}>
                               <option value="">— 未排 —</option>
                               {candidates.map((c) => (
-                                <option key={c.id} value={c.id}>{c.label}{c.has_line ? "" : "（無 LINE）"}</option>
+                                <option key={c.id} value={c.id}>{c.label}{c.status === "no" ? "（回覆不參加）" : c.status === null ? "（未回覆）" : ""}{c.has_line ? "" : "（無 LINE）"}</option>
                               ))}
                               {extra.filter((l) => l.player_id === current).slice(0, 1).map((l) => (
                                 <option key={l.player_id} value={l.player_id}>{l.label}（已不參加）</option>
@@ -88,14 +92,37 @@ export default async function LineupPage({
                   ))}
                 </ul>
                 <div className="card-foot">
-                  <button className="primary" type="submit" disabled={candidates.length === 0}>儲存安排</button>
-                  {candidates.length === 0 && <span className="faint">還沒有成員回覆參加</span>}
+                  <button className="primary" type="submit" disabled={locked || candidates.length === 0}>儲存安排</button>
+                  {locked ? <span className="faint">雙方排賽已交換，不能再修改</span> : candidates.length === 0 && <span className="faint">還沒有成員回覆參加</span>}
                 </div>
               </form>
             </section>
           </div>
 
           <div>
+            {event.match_id && (
+              <section className="card">
+                <div className="card-head">
+                  <div>
+                    <h2>送出排賽</h2>
+                    <p>排好並儲存後送到系統。兩隊都送出時，系統會透過各隊 LINE 把雙方排賽傳給隊長、副隊長；在那之前對手看不到本隊名單。</p>
+                  </div>
+                  {locked ? <span className="badge yes">雙方已交換</span> : event.lineup_submitted_at ? <span className="badge pending">已送出・等對手</span> : <span className="badge no">未送出</span>}
+                </div>
+                {event.lineup_submitted_at && <div className="card-body faint">本隊送出時間：{formatInstant(event.lineup_submitted_at)}</div>}
+                <div className="card-foot">
+                  {!locked && (
+                    <form action={submitLineupAction.bind(null, event.id)}>
+                      <ConfirmButton className="primary" message="確定要送出已儲存的出賽安排嗎？對手也送出後就不能再修改。">
+                        <Icon name="check" size={16} /> {event.lineup_submitted_at ? "重新送出排賽" : "送出排賽"}
+                      </ConfirmButton>
+                    </form>
+                  )}
+                  <a className="button" href={`/match/${event.sid}`} target="_blank" rel="noreferrer"><Icon name="link" size={15} /> 當日賽事</a>
+                </div>
+              </section>
+            )}
+
             <section className="card">
               <div className="card-head">
                 <div>
@@ -126,7 +153,7 @@ export default async function LineupPage({
             </section>
 
             <section className="card">
-              <div className="card-head"><h2>回覆參加（{candidates.length}）</h2></div>
+              <div className="card-head"><h2>{event.closed_at ? "可排成員" : "回覆參加"}（{candidates.length}）</h2></div>
               <div className="card-body">
                 {candidates.length === 0 ? (
                   <span className="faint">—</span>

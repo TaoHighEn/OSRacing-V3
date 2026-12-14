@@ -25,13 +25,15 @@ export default async function PlayerPage({
   const flash = await searchParams;
 
   const [player] = await sql<Player[]>`
-    SELECT id, team_id, name, nickname, note, line_user_id, line_display_name, line_followed, registered_at
+    SELECT id, team_id, name, nickname, note, level, line_user_id, line_display_name, line_followed, registered_at
     FROM players WHERE id = ${id} AND team_id = ${team.id}`;
   if (!player) notFound();
 
   const [membership] = await sql<{ decided_at: Date | null; line_display_name: string }[]>`
     SELECT a.decided_at, ac.line_display_name FROM team_applications a JOIN accounts ac ON ac.id = a.account_id
     WHERE a.player_id = ${id} AND a.team_id = ${team.id} AND a.status = 'approved'`;
+
+  const [leveled] = await sql<{ level_updated_at: Date | null }[]>`SELECT level_updated_at FROM players WHERE id = ${id}`;
 
   const [races, history, friends] = await Promise.all([
     sql<{ id: string; name: string; bound: boolean; request: string | null }[]>`
@@ -68,6 +70,11 @@ export default async function PlayerPage({
                 <div className="fields">
                   <label className="field"><span>姓名</span><input type="text" name="name" required maxLength={20} defaultValue={player.name} /></label>
                   <label className="field"><span>綽號</span><input type="text" name="nickname" maxLength={20} defaultValue={player.nickname} /></label>
+                  <label className="field">
+                    <span>等級</span>
+                    <input type="text" name="level" maxLength={20} defaultValue={player.level} placeholder="例如：Rt.8、BB" />
+                    <small>目前由隊伍手動輸入，會顯示在 LINE 成員介紹。{leveled?.level_updated_at && `上次更新：${formatInstant(leveled.level_updated_at)}`}</small>
+                  </label>
                 </div>
                 <label className="field"><span>備註（會顯示在 LINE 成員介紹）</span><input type="text" name="note" defaultValue={player.note} /></label>
                 {races.length > 0 && (

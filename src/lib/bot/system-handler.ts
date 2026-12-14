@@ -1,7 +1,6 @@
 import {
   applyToTeam,
   cancelApplication,
-  countPendingApplications,
   currentApplication,
   findAccount,
   listAllApplications,
@@ -12,7 +11,8 @@ import {
 } from "../accounts";
 import { sql } from "../db";
 import { playerLabel } from "../db";
-import { fetchProfile, isDryRun, multicast, type LineMessage } from "../line";
+import { announceApplication } from "../application-flow";
+import { fetchProfile, type LineMessage } from "../line";
 import { teamBasicId } from "../invite";
 import { validateName } from "../players";
 import { showAdminMenu } from "../richmenu";
@@ -103,25 +103,13 @@ async function continueRegister(channel: LineChannel, userId: string, session: S
   return [R.registered(account, created, app?.status === "pending" || app?.status === "approved")];
 }
 
-/** 通知所有系統管理員（系統官方帳號推播，計入系統官方帳號的額度）。失敗不影響申請。 */
-async function notifyAdmins(message: LineMessage): Promise<void> {
-  try {
-    const channel = await getSystemChannel("register");
-    if (!channel.token && !isDryRun()) return;
-    const admins = await sql<{ line_user_id: string }[]>`SELECT line_user_id FROM system_admins WHERE line_followed`;
-    if (admins.length > 0) await multicast(channel, admins.map((a) => a.line_user_id), [message]);
-  } catch (err) {
-    console.error("[admin] 通知系統管理員失敗：", err);
-  }
-}
-
 async function apply(userId: string, teamId: string): Promise<LineMessage[]> {
   const account = await findAccount(userId);
   if (!account) return R.needRegister();
   const result = await applyToTeam(account.id, teamId);
   if (result.kind === "applied") {
-    const pending = await countPendingApplications(result.application.team_id);
-    await notifyAdmins(R.adminNewApplication(playerLabel(account), result.application.team_name, pending));
+    // 通知失敗（例如隊伍還沒設定 LINE）不影響申請，主控台仍可審核。
+    await announceApplication(result.application, account).catch((err) => console.error("[applications] 通知失敗：", err));
   }
   return [R.applyResult(result)];
 }
@@ -215,7 +203,7 @@ async function adminPending(): Promise<LineMessage> {
   const apps = await listAllApplications(["pending"], 30);
   if (apps.length === 0) return R.adminText("目前沒有待確認的入隊申請。");
   const lines = apps.map((a) => `・${playerLabel(a)} → ${a.team_name}`);
-  return R.adminText(`📥 待確認的入隊申請（${apps.length}）\n${lines.join("\n")}\n\n由各隊在主控台「入隊申請」確認。`);
+  return R.adminText(`📥 待確認的入隊申請（${apps.length}）\n${lines.join("\n")}\n\n由各隊隊長、副隊長在 LINE 或主控台「入隊申請」確認。`);
 }
 
 async function adminTeams(): Promise<LineMessage> {

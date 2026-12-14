@@ -3,38 +3,22 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { logOut, requireAdmin, startSession } from "@/lib/auth";
-import { bindPlayerLine, decideApplication, endApplicationForPlayer, removeFromTeam, unbindPlayerLine } from "@/lib/accounts";
-import { sendTeamInvite } from "@/lib/invite";
+import { bindPlayerLine, endApplicationForPlayer, removeFromTeam, unbindPlayerLine } from "@/lib/accounts";
+import { decideAndNotify } from "@/lib/application-flow";
 import { decision, testMessage } from "@/lib/bot/messages";
 import { ensureDailyClock } from "@/lib/clock";
 import { ensureTeamRichMenu } from "@/lib/richmenu";
-import { formatDate, isValidDate, validateSignupTimes } from "@/lib/dates";
-import {
-  addItem,
-  addRaceByeDate,
-  applyTimesToOpenEvents,
-  canDelete,
-  createLeague,
-  deleteItem,
-  deleteLeague,
-  getLeague,
-  joinLeague,
-  leaveLeague,
-  moveItem,
-  parseItem,
-  parseLeague,
-  removeRaceByeDate,
-  saveLineup,
-  sendLineup,
-  updateItem,
-  updateLeague,
-} from "@/lib/leagues";
+import { formatDate, validateSignupTimes } from "@/lib/dates";
+import { applyTimesToOpenEvents, joinLeague, leaveLeague, saveLineup, sendLineup } from "@/lib/leagues";
 import { sql } from "@/lib/db";
 import { recordEntry } from "@/lib/entries";
 import { fetchBotInfo, isDryRun, pushMessages, setWebhook } from "@/lib/line";
 import { decideRequest } from "@/lib/memberships";
-import { remindPending, sendNextEvent } from "@/lib/notify";
-import { validateName } from "@/lib/players";
+import { submitLineup, type MatchChange } from "@/lib/match-day";
+import { describeTeamPush, notifyChange } from "@/lib/match-notify";
+import { openMatchEvent, remindPending, sendNextEvent } from "@/lib/notify";
+import { saveOfficers, saveVenue } from "@/lib/officers";
+import { LEVEL_MAX, validateName } from "@/lib/players";
 import {
   changePassword,
   clearLineCredentials,
@@ -88,60 +72,21 @@ export async function logoutAction() {
   redirect("/");
 }
 
-// ---- 聯賽（各隊共用的聯賽資訊） ----
-
-function leagueBack(leagueId: string) {
-  return `/admin/leagues/${leagueId}`;
-}
-
-async function requireLeague(leagueId: string, path = "/admin/races") {
-  const league = await getLeague(leagueId);
-  if (!league) back(path, "error", "找不到聯賽");
-  return league;
-}
-
-export async function createLeagueAction(formData: FormData) {
-  const team = await requireAdmin();
-  const input = parseLeague(formData);
-  if ("error" in input) back("/admin/races", "error", input.error);
-  const { raceId } = await createLeague(team.id, input);
-  await ensureDailyClock();
-  back(`/admin/races/${raceId}`, "ok", `已建立聯賽「${input.name}」，本隊已參加。可到「聯賽資訊」新增比賽項目`);
-}
-
-export async function updateLeagueAction(leagueId: string, formData: FormData) {
-  await requireAdmin();
-  const path = leagueBack(leagueId);
-  await requireLeague(leagueId);
-  const input = parseLeague(formData);
-  if ("error" in input) back(path, "error", input.error);
-  const error = await updateLeague(leagueId, input);
-  if (error) back(path, "error", error);
-  await ensureDailyClock();
-  back(path, "ok", "聯賽資訊已更新，所有參加的隊伍一起生效");
-}
-
-export async function deleteLeagueAction(leagueId: string) {
-  const team = await requireAdmin();
-  const league = await requireLeague(leagueId);
-  if (!canDelete(league, team.id)) back(leagueBack(leagueId), "error", "只有建立這個聯賽的隊伍或系統管理員可以刪除");
-  await deleteLeague(leagueId);
-  back("/admin/races", "ok", `已刪除聯賽「${league.name}」`);
-}
+// ---- 聯賽 ----
+// 聯賽的建立、賽制與開賽都在系統管理（src/app/system），隊伍只能在待開賽時參加或退出。
 
 export async function joinLeagueAction(leagueId: string) {
   const team = await requireAdmin();
-  await requireLeague(leagueId);
-  const raceId = await joinLeague(team.id, leagueId);
-  await ensureDailyClock();
-  back(`/admin/races/${raceId}`, "ok", "已參加聯賽，請設定本隊的登記時間與成員");
+  const raceId = /^\d+$/.test(leagueId) ? await joinLeague(team.id, leagueId) : null;
+  if (!raceId) back("/admin/races", "error", "只能參加待開賽的聯賽；這個聯賽已開賽或不存在");
+  back(`/admin/races/${raceId}`, "ok", "已參加聯賽，請設定本隊的登記時間與成員。系統管理員開賽後會產生賽程");
 }
 
 export async function leaveLeagueAction(raceId: string) {
   const team = await requireAdmin();
   await requireOwn("races", raceId, team.id, "/admin/races");
-  await leaveLeague(team.id, raceId);
-  back("/admin/races", "ok", "已退出聯賽（聯賽本身保留給其他隊伍）");
+  if (!(await leaveLeague(team.id, raceId))) back(`/admin/races/${raceId}`, "error", "聯賽已開賽，賽程已固定，不能退出；如有疑問請洽系統管理員");
+  back("/admin/races", "ok", "已退出聯賽");
 }
 
 /** 本隊的登記設定：登記開始時間（發送通知）、登記截止時間、啟用。 */
@@ -160,66 +105,6 @@ export async function updateRaceSettings(raceId: string, formData: FormData) {
   await applyTimesToOpenEvents(raceId, race.start_time, deadline);
   await ensureDailyClock();
   back(path, "ok", "本隊的登記設定已更新");
-}
-
-/** 本隊的輪空日（各隊不同）。 */
-export async function addByeDate(raceId: string, formData: FormData) {
-  const team = await requireAdmin();
-  const path = `/admin/races/${raceId}`;
-  await requireOwn("races", raceId, team.id, path);
-  const date = text(formData, "bye_date");
-  if (!isValidDate(date)) back(path, "error", "請選擇正確的輪空日期");
-  const cancelled = await addRaceByeDate(team.id, raceId, date);
-  back(
-    path,
-    "ok",
-    cancelled
-      ? `已新增輪空日 ${formatDate(date)}，並取消本隊當天場次（已發出的通知按鈕會失效）`
-      : `已新增輪空日 ${formatDate(date)}`,
-  );
-}
-
-export async function removeByeDate(raceId: string, date: string) {
-  const team = await requireAdmin();
-  await requireOwn("races", raceId, team.id, "/admin/races");
-  await removeRaceByeDate(raceId, date);
-  back(`/admin/races/${raceId}`, "ok", `已移除輪空日 ${formatDate(date)}`);
-}
-
-// ---- 比賽項目 ----
-
-export async function addItemAction(leagueId: string, formData: FormData) {
-  await requireAdmin();
-  const path = leagueBack(leagueId);
-  await requireLeague(leagueId);
-  const item = parseItem(formData);
-  if ("error" in item) back(path, "error", item.error);
-  await addItem(leagueId, item);
-  back(path, "ok", `已新增項目「${item.name}」`);
-}
-
-export async function updateItemAction(leagueId: string, itemId: string, formData: FormData) {
-  await requireAdmin();
-  const path = leagueBack(leagueId);
-  const item = parseItem(formData);
-  if ("error" in item) back(path, "error", item.error);
-  if (!(await updateItem(leagueId, itemId, item))) back(path, "error", "找不到項目");
-  back(path, "ok", `已更新項目「${item.name}」`);
-}
-
-export async function moveItemAction(leagueId: string, itemId: string, direction: -1 | 1) {
-  await requireAdmin();
-  await moveItem(leagueId, itemId, direction);
-  revalidatePath(leagueBack(leagueId));
-  redirect(leagueBack(leagueId));
-}
-
-export async function deleteItemAction(leagueId: string, itemId: string) {
-  const team = await requireAdmin();
-  const league = await requireLeague(leagueId);
-  if (!canDelete(league, team.id)) back(leagueBack(leagueId), "error", "只有建立這個聯賽的隊伍或系統管理員可以刪除項目");
-  await deleteItem(leagueId, itemId);
-  back(leagueBack(leagueId), "ok", "項目已刪除，各隊已排的人員一併移除");
 }
 
 // ---- 出賽安排 ----
@@ -255,6 +140,33 @@ export async function sendLineupAction(eventId: string) {
     "ok",
     `已透過本隊 LINE 傳送出賽安排給 ${result.sent} 位隊友${result.unreachable.length ? `；收不到：${result.unreachable.join("、")}` : ""}`,
   );
+}
+
+/** 開啟某場對戰的場次，開始登記與排賽。 */
+export async function openMatchAction(matchId: string) {
+  const team = await requireAdmin();
+  let eventId: string;
+  try {
+    eventId = await openMatchEvent(team.id, matchId);
+  } catch (err) {
+    back("/admin/matches", "error", errorMessage(err));
+  }
+  revalidatePath("/admin", "layout");
+  redirect(`/admin/events/${eventId}/lineup`);
+}
+
+/** 把排賽送到系統。兩隊都送出後，透過各隊 LINE 把雙方排賽傳給隊長、副隊長。 */
+export async function submitLineupAction(eventId: string) {
+  const team = await requireAdmin();
+  const path = `/admin/events/${eventId}/lineup`;
+  let change: MatchChange;
+  try {
+    change = await submitLineup(team.id, eventId);
+  } catch (err) {
+    back(path, "error", `送出失敗：${errorMessage(err)}`);
+  }
+  if (!change.exchanged) back(path, "ok", "排賽已送到系統，等對手也送出後，會把雙方排賽傳給兩隊隊長。對手送出前可以修改後重送");
+  back(path, "ok", `雙方排賽已完成。${describeTeamPush(await notifyChange(change))}`);
 }
 
 /** 直接設定聯賽成員。被加入的人若有待審核申請，一併標記為核准。 */
@@ -341,10 +253,12 @@ export async function decideJoin(raceId: string, playerId: string, approve: bool
 export async function decideTeamApplication(applicationId: string, approve: boolean) {
   const team = await requireAdmin();
   const path = "/admin/applications";
-  const result = await decideApplication(team.id, applicationId, approve);
-  if (!result) back(path, "error", "這筆申請已處理過");
-  if (!approve) back(path, "ok", `已婉拒 ${result.name} 的申請。對方可以在飛鏢聯賽管理員看到結果並改申請其他隊伍。`);
-  const note = await sendTeamInvite(team.id, team.name, result);
+  const outcome = await decideAndNotify(team, applicationId, approve, "主控台");
+  if (outcome.kind !== "decided") {
+    back(path, "error", outcome.kind === "already" && outcome.decidedBy ? `這筆申請已由${outcome.decidedBy}處理過` : "這筆申請已處理過");
+  }
+  const { decision: result, note } = outcome;
+  if (!approve) back(path, "ok", `已婉拒 ${result.name} 的申請。${note}，對方可以改申請其他隊伍。`);
   back(
     path,
     "ok",
@@ -384,8 +298,12 @@ export async function unbindPlayerAction(playerId: string) {
 function parsePlayer(formData: FormData) {
   const name = text(formData, "name");
   const nickname = text(formData, "nickname");
-  const error = validateName(name, "姓名", true) ?? validateName(nickname, "綽號", false);
-  return { name, nickname, note: text(formData, "note"), error };
+  const level = text(formData, "level");
+  const error =
+    validateName(name, "姓名", true) ??
+    validateName(nickname, "綽號", false) ??
+    (level.length > LEVEL_MAX ? `等級最多 ${LEVEL_MAX} 個字` : null);
+  return { name, nickname, level, note: text(formData, "note"), error };
 }
 
 export async function createPlayer(formData: FormData) {
@@ -396,8 +314,9 @@ export async function createPlayer(formData: FormData) {
   const raceIds = ids(formData, "race_ids");
   await sql.begin(async (tx) => {
     const [row] = await tx<{ id: string }[]>`
-      INSERT INTO players (team_id, name, nickname, note)
-      VALUES (${team.id}, ${player.name}, ${player.nickname}, ${player.note}) RETURNING id`;
+      INSERT INTO players (team_id, name, nickname, note, level, level_updated_at)
+      VALUES (${team.id}, ${player.name}, ${player.nickname}, ${player.note}, ${player.level}, ${player.level ? sql`now()` : null})
+      RETURNING id`;
     for (const raceId of raceIds) {
       await tx`
         INSERT INTO race_players (race_id, player_id)
@@ -422,6 +341,10 @@ export async function updatePlayer(id: string, formData: FormData) {
   await sql.begin(async (tx) => {
     await tx`
       UPDATE players SET name = ${player.name}, nickname = ${player.nickname}, note = ${player.note} WHERE id = ${id}`;
+    // 等級有改才更新來源與時間，保留日後由其他來源匯入的紀錄。
+    await tx`
+      UPDATE players SET level = ${player.level}, level_source = 'manual', level_updated_at = now()
+      WHERE id = ${id} AND level <> ${player.level}`;
     // 只調整有變動的聯賽，沒變的成員關係保持原樣。
     await tx`DELETE FROM race_players WHERE player_id = ${id} AND NOT (race_id = ANY(${raceIds}::bigint[]))`;
     for (const raceId of raceIds) {
@@ -524,6 +447,24 @@ export async function renameTeamAction(formData: FormData) {
   if (error) back(SETTINGS, "error", error);
   await renameTeam(team.id, name);
   back(SETTINGS, "ok", `隊伍名稱已改為「${name}」`);
+}
+
+export async function saveOfficersAction(formData: FormData) {
+  const team = await requireAdmin();
+  const error = await saveOfficers(team.id, {
+    captainId: text(formData, "captain_id"),
+    viceId: text(formData, "vice_id"),
+    ownerLineUserId: text(formData, "owner_line_user_id"),
+  });
+  if (error) back(SETTINGS, "error", error);
+  back(SETTINGS, "ok", "隊長與副隊長已更新");
+}
+
+export async function saveVenueAction(formData: FormData) {
+  const team = await requireAdmin();
+  const error = await saveVenue(team.id, text(formData, "venue_name"), text(formData, "venue_address"));
+  if (error) back(SETTINGS, "error", error);
+  back(SETTINGS, "ok", "主店資料已更新，賽程上的地址一起生效");
 }
 
 export async function changePasswordAction(formData: FormData) {

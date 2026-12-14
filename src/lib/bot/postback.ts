@@ -1,4 +1,4 @@
-/** Postback 資料格式：a=動作&r=聯賽&e=場次&s=狀態&p=成員&t=隊伍。LINE 限制 300 字元。 */
+/** Postback 資料格式：a=動作&r=聯賽&e=場次&s=狀態&p=成員&t=隊伍&i=入隊申請。LINE 限制 300 字元。 */
 export type Postback =
   | { a: "register" }
   | { a: "races" }
@@ -11,6 +11,8 @@ export type Postback =
   | { a: "leave"; r: string }
   | { a: "leave_yes"; r: string }
   | { a: "rsvp"; e: string; s: "yes" | "no" }
+  // 隊長／副隊長審核入隊申請（i=申請 ID）
+  | { a: "app_decide"; i: string; s: "yes" | "no" }
   // 註冊官方帳號
   | { a: "teams" }
   | { a: "apply"; t: string }
@@ -58,6 +60,10 @@ export function decodePostback(raw: string): Postback | null {
       return ID.test(r) ? { a, r } : null;
     case "rsvp":
       return ID.test(e) && (s === "yes" || s === "no") ? { a, e, s } : null;
+    case "app_decide": {
+      const id = p.get("i") ?? "";
+      return ID.test(id) && (s === "yes" || s === "no") ? { a, i: id, s } : null;
+    }
     default:
       return null;
   }

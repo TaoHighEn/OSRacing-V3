@@ -140,6 +140,15 @@ export async function countPendingApplications(teamId: string): Promise<number> 
   return n;
 }
 
+/** 單一申請目前的狀態與決定的人（隊長按到已處理過的申請時顯示）。 */
+export async function getApplicationInfo(teamId: string, applicationId: string) {
+  if (!/^\d+$/.test(applicationId)) return null;
+  const [row] = await sql<{ name: string; nickname: string; status: ApplicationStatus; decided_by: string }[]>`
+    SELECT ac.name, ac.nickname, a.status, a.decided_by FROM team_applications a JOIN accounts ac ON ac.id = a.account_id
+    WHERE a.id = ${applicationId} AND a.team_id = ${teamId}`;
+  return row ?? null;
+}
+
 export type ApplicationDecision = {
   name: string;
   approved: boolean;
@@ -152,7 +161,7 @@ export type ApplicationDecision = {
 };
 
 /** 主隊核准或婉拒。核准時建立成員資料，並嘗試和本隊官方帳號的好友自動綁定。已處理過回傳 null。 */
-export async function decideApplication(teamId: string, applicationId: string, approve: boolean): Promise<ApplicationDecision | null> {
+export async function decideApplication(teamId: string, applicationId: string, approve: boolean, by = "主控台"): Promise<ApplicationDecision | null> {
   if (!/^\d+$/.test(applicationId)) return null;
   return sql.begin(async (tx) => {
     const [app] = await tx<{ account_id: string; name: string; nickname: string; line_display_name: string; line_user_id: string; line_followed: boolean }[]>`
@@ -162,7 +171,7 @@ export async function decideApplication(teamId: string, applicationId: string, a
       FOR UPDATE OF a`;
     if (!app) return null;
     if (!approve) {
-      await tx`UPDATE team_applications SET status = 'rejected', decided_at = now(), ended_at = now() WHERE id = ${applicationId}`;
+      await tx`UPDATE team_applications SET status = 'rejected', decided_at = now(), ended_at = now(), decided_by = ${by} WHERE id = ${applicationId}`;
       return { name: app.name, approved: false, playerId: null, accountLineUserId: app.line_user_id, accountFollowed: app.line_followed, bound: false };
     }
     // 之前被移出同一隊時，舊的成員資料已和帳號脫鉤；這裡一律建立新的一筆。
@@ -171,7 +180,7 @@ export async function decideApplication(teamId: string, applicationId: string, a
       VALUES (${teamId}, ${app.name}, ${app.nickname}, ${app.line_display_name}, ${app.account_id})
       RETURNING id`;
     await tx`
-      UPDATE team_applications SET status = 'approved', decided_at = now(), player_id = ${player.id}
+      UPDATE team_applications SET status = 'approved', decided_at = now(), player_id = ${player.id}, decided_by = ${by}
       WHERE id = ${applicationId}`;
     return { name: app.name, approved: true, playerId: player.id, accountLineUserId: app.line_user_id, accountFollowed: app.line_followed, bound: false };
   }).then(async (result) => {
@@ -193,6 +202,11 @@ export async function removeFromTeam(teamId: string, playerId: string): Promise<
     if (ended.length === 0) return false;
     await tx`DELETE FROM race_players WHERE player_id = ${playerId}`;
     await tx`DELETE FROM race_join_requests WHERE player_id = ${playerId} AND status = 'pending'`;
+    // 隊長／副隊長被移出時一併卸任。
+    await tx`
+      UPDATE teams SET captain_player_id = NULLIF(captain_player_id, ${playerId}),
+                       vice_captain_player_id = NULLIF(vice_captain_player_id, ${playerId})
+      WHERE id = ${teamId}`;
     await tx`
       UPDATE players SET account_id = NULL, line_user_id = NULL, line_followed = FALSE
       WHERE id = ${playerId} AND team_id = ${teamId}`;
@@ -287,7 +301,7 @@ export async function autoBindFriend(teamId: string, lineUserId: string, display
   }
   if (!(await bindPlayerLine(teamId, target.player_id, lineUserId))) return null;
   const [player] = await sql<Player[]>`
-    SELECT id, team_id, name, nickname, note, line_user_id, line_display_name, line_followed, registered_at
+    SELECT id, team_id, name, nickname, note, level, line_user_id, line_display_name, line_followed, registered_at
     FROM players WHERE id = ${target.player_id}`;
   return player ?? null;
 }

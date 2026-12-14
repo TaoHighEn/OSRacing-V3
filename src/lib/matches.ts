@@ -1,0 +1,221 @@
+import { taipeiNow } from "./dates";
+import { sql } from "./db";
+import { SCHEDULERS } from "./schedule";
+
+// 賽程與戰績的查詢。修改一律走 match-day.ts。主店地址都由主隊（teams）關聯查詢，不存在賽程裡。
+
+export type MatchStatus = "scheduled" | "ready" | "review" | "confirmed";
+export const MATCH_STATUS: Record<MatchStatus, { label: string; tone: string }> = {
+  scheduled: { label: "等待排賽", tone: "pending" },
+  ready: { label: "比賽中", tone: "yes" },
+  review: { label: "等待雙方確認", tone: "pending" },
+  confirmed: { label: "歷史賽事", tone: "no" },
+};
+
+export type Match = {
+  id: string;
+  sid: string;
+  league_id: string;
+  league_name: string;
+  round_no: number;
+  match_date: string;
+  start_time: string;
+  status: MatchStatus;
+  scorer_team_id: string;
+  revision: number;
+  home_team_id: string;
+  home_name: string;
+  away_team_id: string;
+  away_name: string;
+  venue_name: string;
+  venue_address: string;
+  home_submitted: boolean;
+  away_submitted: boolean;
+  home_wins: number;
+  away_wins: number;
+  games_total: number;
+  lineups_exchanged_at: Date | null;
+  submitted_at: Date | null;
+  confirmed_at: Date | null;
+};
+
+type Fragment = ReturnType<typeof sql>;
+
+function select(where: Fragment, order: Fragment, limit = 1000) {
+  return sql<Match[]>`
+    SELECT m.id, m.sid, l.id AS league_id, l.name AS league_name, d.round_no, d.match_date::text AS match_date, l.start_time,
+      m.status, m.scorer_team_id, m.revision, m.home_team_id, hm.name AS home_name, m.away_team_id, aw.name AS away_name,
+      hm.venue_name, hm.venue_address,
+      EXISTS (SELECT 1 FROM match_lineups ml WHERE ml.match_id = m.id AND ml.team_id = m.home_team_id) AS home_submitted,
+      EXISTS (SELECT 1 FROM match_lineups ml WHERE ml.match_id = m.id AND ml.team_id = m.away_team_id) AS away_submitted,
+      (SELECT count(*)::int FROM match_games g WHERE g.match_id = m.id AND g.winner_team_id = m.home_team_id) AS home_wins,
+      (SELECT count(*)::int FROM match_games g WHERE g.match_id = m.id AND g.winner_team_id = m.away_team_id) AS away_wins,
+      (SELECT count(*)::int FROM league_items i WHERE i.league_id = l.id) AS games_total,
+      m.lineups_exchanged_at, m.submitted_at, m.confirmed_at
+    FROM league_matches m
+    JOIN league_rounds d ON d.id = m.round_id
+    JOIN leagues l ON l.id = d.league_id
+    JOIN teams hm ON hm.id = m.home_team_id
+    JOIN teams aw ON aw.id = m.away_team_id
+    WHERE ${where} ORDER BY ${order} LIMIT ${limit}`;
+}
+
+const byDate = (): Fragment => sql`d.match_date, l.id, m.id`;
+const newestFirst = (): Fragment => sql`d.match_date DESC, l.id, m.id`;
+
+export function listLeagueMatches(leagueId: string) {
+  return select(sql`l.id = ${leagueId}`, byDate());
+}
+
+/** 本隊在某聯賽的全部賽程。 */
+export function listRaceMatches(teamId: string, leagueId: string) {
+  return select(sql`l.id = ${leagueId} AND ${teamId} IN (m.home_team_id, m.away_team_id)`, byDate());
+}
+
+/** 本隊還沒列入歷史的賽事（含日期已過、還沒確認的）。 */
+export function listTeamOpenMatches(teamId: string, limit = 100) {
+  return select(sql`${teamId} IN (m.home_team_id, m.away_team_id) AND m.status <> 'confirmed' AND l.status = 'active'`, byDate(), limit);
+}
+
+export function listTeamHistory(teamId: string, limit = 100) {
+  return select(sql`${teamId} IN (m.home_team_id, m.away_team_id) AND m.status = 'confirmed'`, newestFirst(), limit);
+}
+
+export type MatchFilter = "today" | "open" | "review" | "history";
+
+/** 系統管理員的賽事總表。 */
+export function listAllMatches(filter: MatchFilter, limit = 300) {
+  switch (filter) {
+    case "today":
+      return select(sql`d.match_date = ${taipeiNow().date}`, byDate(), limit);
+    case "open":
+      return select(sql`m.status IN ('scheduled', 'ready')`, byDate(), limit);
+    case "review":
+      return select(sql`m.status = 'review'`, byDate(), limit);
+    case "history":
+      return select(sql`m.status = 'confirmed'`, newestFirst(), limit);
+  }
+}
+
+export async function getMatch(id: string): Promise<Match | null> {
+  if (!/^\d+$/.test(id)) return null;
+  return (await select(sql`m.id = ${id}`, byDate(), 1))[0] ?? null;
+}
+
+export async function getMatchBySid(sid: string): Promise<Match | null> {
+  return (await select(sql`m.sid = ${sid}`, byDate(), 1))[0] ?? null;
+}
+
+// ---- 單場明細（排賽、勝敗、Award、確認） -----------------------------------------
+
+export type MatchPlayer = { team_id: string; item_id: string; slot: number; player_id: string | null; label: string };
+export type MatchAward = { id: string; team_id: string; item_id: string; player_id: string | null; label: string; award_code: string; mark_value: number | null };
+
+export type MatchGame = {
+  item_id: string;
+  name: string;
+  slots: number;
+  winner_team_id: string | null;
+  players: MatchPlayer[];
+  awards: MatchAward[];
+};
+
+export type MatchDetail = { games: MatchGame[]; confirmed_teams: string[] };
+
+/**
+ * 單場的完整內容。兩隊都送出排賽（exchanged）之前，只給 viewerTeamId 自己那一隊的名單，
+ * 避免先送出的一方被對手看到。系統管理員傳入 "all"。
+ */
+export async function getMatchDetail(match: Match, viewer: string | "all" | null): Promise<MatchDetail> {
+  const exchanged = match.lineups_exchanged_at !== null;
+  const [items, players, winners, awards, confirmations] = await Promise.all([
+    sql<{ item_id: string; name: string; slots: number }[]>`
+      SELECT id AS item_id, name, slots FROM league_items WHERE league_id = ${match.league_id} ORDER BY position, id`,
+    sql<MatchPlayer[]>`
+      SELECT lp.team_id, lp.item_id, lp.slot, lp.player_id, COALESCE(player_label(p.name, p.nickname), lp.player_label) AS label
+      FROM match_lineup_players lp LEFT JOIN players p ON p.id = lp.player_id
+      WHERE lp.match_id = ${match.id} ORDER BY lp.item_id, lp.slot`,
+    sql<{ item_id: string; winner_team_id: string }[]>`SELECT item_id, winner_team_id FROM match_games WHERE match_id = ${match.id}`,
+    sql<MatchAward[]>`
+      SELECT a.id, a.team_id, a.item_id, a.player_id, COALESCE(player_label(p.name, p.nickname), a.player_label) AS label, a.award_code, a.mark_value
+      FROM match_awards a LEFT JOIN players p ON p.id = a.player_id
+      WHERE a.match_id = ${match.id} ORDER BY a.id`,
+    sql<{ team_id: string }[]>`SELECT team_id FROM match_confirmations WHERE match_id = ${match.id}`,
+  ]);
+  const visible = players.filter((p) => exchanged || viewer === "all" || p.team_id === viewer);
+  return {
+    games: items.map((item) => ({
+      ...item,
+      winner_team_id: winners.find((w) => w.item_id === item.item_id)?.winner_team_id ?? null,
+      players: visible.filter((p) => p.item_id === item.item_id),
+      awards: awards.filter((a) => a.item_id === item.item_id),
+    })),
+    confirmed_teams: confirmations.map((c) => c.team_id),
+  };
+}
+
+export function teamName(match: Match, teamId: string | null): string {
+  return teamId === match.home_team_id ? match.home_name : teamId === match.away_team_id ? match.away_name : "—";
+}
+
+export function isParticipant(match: Pick<Match, "home_team_id" | "away_team_id">, teamId: string | null | undefined): boolean {
+  return teamId === match.home_team_id || teamId === match.away_team_id;
+}
+
+/** 範例：HAT、MARK 7 */
+export function awardLabel(award: Pick<MatchAward, "award_code" | "mark_value">): string {
+  return award.mark_value === null ? award.award_code : `${award.award_code} ${award.mark_value}`;
+}
+
+/** 一局中某隊每個人的 Award，相同項目合併計數。範例：{ label: "王小明", awards: "HAT ×2、MARK 7" } */
+export function summarizeAwards(awards: MatchAward[], teamId: string): { label: string; awards: string }[] {
+  const people = new Map<string, Map<string, number>>();
+  for (const award of awards.filter((a) => a.team_id === teamId)) {
+    const counts = people.get(award.label) ?? new Map<string, number>();
+    counts.set(awardLabel(award), (counts.get(awardLabel(award)) ?? 0) + 1);
+    people.set(award.label, counts);
+  }
+  return [...people].map(([label, counts]) => ({
+    label,
+    awards: [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)).join("、"),
+  }));
+}
+
+export type AwardType = { code: string; needs_value: boolean };
+export function listAwardTypes() {
+  return sql<AwardType[]>`SELECT code, needs_value FROM award_types ORDER BY position`;
+}
+
+export function formatLabel(format: keyof typeof SCHEDULERS | null): string {
+  return format ? SCHEDULERS[format].label : "—";
+}
+
+// ---- 各隊場次（race_events）對應的對戰資訊 -----------------------------------------
+
+export type EventMatch = {
+  match_id: string | null;
+  sid: string | null;
+  opponent: string | null;
+  is_home: boolean | null;
+  venue_name: string | null;
+  venue_address: string | null;
+};
+
+/** 查詢別名 e 為 race_events 時使用，和 eventMatchJoins 一起用。 */
+export const eventMatchColumns = () => sql`
+  m.id AS match_id, m.sid, CASE WHEN m.home_team_id = e.team_id THEN aw.name ELSE hm.name END AS opponent,
+  (m.home_team_id = e.team_id) AS is_home, hm.venue_name, hm.venue_address`;
+
+export const eventMatchJoins = () => sql`
+  LEFT JOIN league_matches m ON m.id = e.match_id
+  LEFT JOIN teams hm ON hm.id = m.home_team_id
+  LEFT JOIN teams aw ON aw.id = m.away_team_id`;
+
+/** 範例：主場 vs 台中鏢客。沒有對戰（V3 的舊場次）回傳空字串。 */
+export function versus(match: Pick<EventMatch, "opponent" | "is_home">): string {
+  return match.opponent ? `${match.is_home ? "主場" : "客場"} vs ${match.opponent}` : "";
+}
+
+export function venueText(match: { venue_name: string | null; venue_address: string | null }): string {
+  return [match.venue_name, match.venue_address].filter(Boolean).join("・") || "主隊尚未填寫";
+}

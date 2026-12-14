@@ -2,15 +2,17 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Avatar } from "@/components/avatar";
 import { Icon } from "@/components/icons";
+import { LeagueStatusBadge, MatchTable, Venue } from "@/components/match";
 import { requireAdmin } from "@/lib/auth";
 import { sweepOverdue } from "@/lib/close";
-import { formatDate, formatInstant, formatWeekdays, nextOccurrence, taipeiNow, weekdayOf } from "@/lib/dates";
-import { listByeDates, playerLabel, sql, type Race } from "@/lib/db";
-import { listItems, listLineupEvents } from "@/lib/leagues";
+import { eventDeadline, formatDate, formatWeekdays } from "@/lib/dates";
+import { playerLabel, sql, type Race } from "@/lib/db";
+import { getLeague } from "@/lib/leagues";
+import { listRaceMatches } from "@/lib/matches";
 import { listEventPlayers } from "@/lib/entries";
 import { listRaceEvents } from "@/lib/events";
 import { listPendingRequests } from "@/lib/memberships";
-import { addByeDate, leaveLeagueAction, removeByeDate, sendNext, setRacePlayers, updateRaceSettings } from "../../actions";
+import { leaveLeagueAction, openMatchAction, sendNext, setRacePlayers, updateRaceSettings } from "../../actions";
 import { EventCard } from "../../event-card";
 import { RequestsList } from "../../requests-list";
 import { Empty, FlashMessage, PageHead, SignupFields, type Flash } from "../../shared";
@@ -39,20 +41,22 @@ export default async function RacePage({
 
   await sweepOverdue();
 
-  const today = taipeiNow().date;
-  const [players, events, byeDates, requests, items, lineupEvents] = await Promise.all([
+  const [players, events, requests, league, matches] = await Promise.all([
     sql<PlayerRow[]>`
       SELECT p.id, p.name, p.nickname, p.line_user_id, p.line_followed,
              EXISTS (SELECT 1 FROM race_players rp WHERE rp.race_id = ${id} AND rp.player_id = p.id) AS bound
       FROM players p WHERE p.team_id = ${team.id} ORDER BY p.name, p.id`,
     listRaceEvents(team.id, id),
-    listByeDates(id),
     listPendingRequests(team.id).then((all) => all.filter((r) => r.race_id === id)),
-    listItems(race.league_id),
-    listLineupEvents(team.id, id, today),
+    getLeague(race.league_id),
+    listRaceMatches(team.id, race.league_id),
   ]);
+  if (!league) notFound();
   const eventPlayers = await Promise.all(events.map((e) => (e.closed_at ? Promise.resolve(undefined) : listEventPlayers(e.id, e.race_id))));
-  const nextDate = nextOccurrence(race.weekdays, race.start_time, race.signup_deadline, byeDates);
+  // 還沒截止的最近一場，也就是「立即通知」會發送的那一場。
+  const next = league.status === "active"
+    ? matches.find((m) => eventDeadline(m.match_date, race.start_time, race.signup_deadline) > new Date())
+    : undefined;
   const members = players.filter((p) => p.bound);
   const reachable = members.filter((p) => p.line_user_id && p.line_followed).length;
   const path = `/admin/races/${id}`;
@@ -61,62 +65,66 @@ export default async function RacePage({
     <>
       <PageHead
         crumb={<Link href="/admin/races">聯賽</Link>}
-        title={<>{race.name} {!race.active && <span className="badge no">停用</span>}</>}
+        title={<>{race.name} <LeagueStatusBadge status={league.status} /> {!race.active && <span className="badge no">停用</span>}</>}
         subtitle={`${formatWeekdays(race.weekdays)} ${race.start_time} 開賽・本隊 ${race.notify_time} 開始登記、${race.signup_deadline ?? "開賽前 30 分鐘"}截止${race.note ? `・${race.note}` : ""}`}
         actions={<Link className="button" href={`/admin/leagues/${race.league_id}`}><Icon name="target" size={15} /> 聯賽資訊與項目</Link>}
       />
       <FlashMessage flash={flash} />
 
+      {matches.length > 0 && (
+        <section className="card">
+          <div className="card-head">
+            <div>
+              <h2>本隊賽程（{matches.length}）</h2>
+              <p>賽程固定不能更換。從回覆「參加」的成員中排定上場人員，送出後等對手也送出，系統會把雙方排賽傳給兩隊隊長。</p>
+            </div>
+          </div>
+          <MatchTable
+            matches={matches}
+            teamId={team.id}
+            action={(m) => (
+              <div className="row nowrap" style={{ justifyContent: "flex-end" }}>
+                {m.status === "scheduled" && league.status === "active" && (
+                  <form action={openMatchAction.bind(null, m.id)}><button type="submit" className="sm">登記與排賽</button></form>
+                )}
+                <a className="button sm" href={`/match/${m.sid}`} target="_blank" rel="noreferrer">{m.status === "confirmed" ? "明細" : "當日賽事"}</a>
+              </div>
+            )}
+          />
+        </section>
+      )}
+
       <div className="grid grid-main">
         <div>
-          <section className="card">
-            <div className="card-head">
-              <div>
-                <h2>下一場：{formatDate(nextDate)}</h2>
-                <p>系統會在比賽當天 {race.notify_time}（本隊的登記開始時間）自動透過本隊 LINE 通知成員。也可以現在立即通知。</p>
+          {next ? (
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <h2>下一場：{formatDate(next.match_date)} {next.home_name}（主） vs {next.away_name}（客）</h2>
+                  <p>📍 <Venue match={next} /></p>
+                  <p>系統會在比賽當天 {race.notify_time}（本隊的登記開始時間）自動透過本隊 LINE 通知成員。也可以現在立即通知。</p>
+                </div>
               </div>
-            </div>
-            <div className="card-foot">
-              <form action={sendNext.bind(null, id)}>
-                <ConfirmButton className="primary" message={`確定要把 ${formatDate(nextDate)} 的比賽通知發送給 ${reachable} 位成員嗎？（每位成員計一則訊息額度）`}>
-                  <Icon name="send" size={16} /> 立即通知 {reachable} 位成員
-                </ConfirmButton>
-              </form>
-              {reachable < members.length && (
-                <span className="faint">另有 {members.length - reachable} 位成員未綁定 LINE 或已封鎖 Bot，收不到通知</span>
-              )}
-            </div>
-          </section>
-
-          <section className="card">
-            <div className="card-head">
-              <div>
-                <h2>出賽安排</h2>
-                <p>每個比賽日，從回覆「參加」的成員中為各比賽項目排定上場人員，再透過本隊 LINE 傳給上場的隊友。</p>
+              <div className="card-foot">
+                <form action={sendNext.bind(null, id)}>
+                  <ConfirmButton className="primary" message={`確定要把 ${formatDate(next.match_date)} 的比賽通知發送給 ${reachable} 位成員嗎？（每位成員計一則訊息額度）`}>
+                    <Icon name="send" size={16} /> 立即通知 {reachable} 位成員
+                  </ConfirmButton>
+                </form>
+                {reachable < members.length && (
+                  <span className="faint">另有 {members.length - reachable} 位成員未綁定 LINE 或已封鎖 Bot，收不到通知</span>
+                )}
               </div>
-            </div>
-            {items.length === 0 ? (
-              <div className="card-body muted">
-                這個聯賽還沒有比賽項目，請先到 <Link href={`/admin/leagues/${race.league_id}`}>聯賽資訊</Link> 新增。
-              </div>
-            ) : lineupEvents.length === 0 ? (
-              <div className="card-body muted">今天以後還沒有場次。場次會在比賽當天 {race.notify_time} 通知時產生，或按上方「立即通知」。</div>
-            ) : (
-              <ul className="list compact">
-                {lineupEvents.map((e) => (
-                  <li key={e.id} className="row between">
-                    <span>
-                      {formatDate(e.event_date)}{" "}
-                      {e.lineup_sent_at
-                        ? <span className="badge yes">已傳送 {formatInstant(e.lineup_sent_at)}</span>
-                        : <span className="badge pending">尚未傳送</span>}
-                    </span>
-                    <Link className="button sm" href={`/admin/events/${e.id}/lineup`}>排定出賽</Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+            </section>
+          ) : (
+            <section className="card">
+              <Empty icon="📅">
+                {league.status === "pending"
+                  ? "等待系統管理員開賽。開賽後會產生固定賽程，並在比賽當天自動通知成員。"
+                  : league.status === "finished" ? "聯賽已完賽" : "沒有即將進行的賽事"}
+              </Empty>
+            </section>
+          )}
 
           <h2 style={{ margin: "4px 0 12px" }}>近期場次</h2>
           {events.length === 0 ? (
@@ -181,44 +189,11 @@ export default async function RacePage({
             </div>
           </section>
 
-          <section className="card">
-            <div className="card-head">
-              <div>
-                <h2>本隊輪空日</h2>
-                <p>只影響本隊：當天不比賽，也不發送通知。</p>
-              </div>
-            </div>
-            {byeDates.length > 0 && (
-              <ul className="list compact">
-                {byeDates.map((date) => (
-                  <li key={date} className="row between">
-                    <span>
-                      {formatDate(date)}{" "}
-                      {date < today && <span className="badge no">已過</span>}{" "}
-                      {!race.weekdays.includes(weekdayOf(date)) && <span className="badge pending">非比賽日</span>}
-                    </span>
-                    <form action={removeByeDate.bind(null, id, date)}>
-                      <button type="submit" className="sm ghost">移除</button>
-                    </form>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div className="card-foot">
-              <form action={addByeDate.bind(null, id)} className="row grow nowrap">
-                <input type="date" name="bye_date" required min={today} className="grow" />
-                <ConfirmButton message="新增輪空日後，本隊當天不會發送通知。如果當天的通知已發出，本隊該場次會被取消，已登記的回覆也會刪除。確定新增嗎？">
-                  新增
-                </ConfirmButton>
-              </form>
-            </div>
-          </section>
-
-          <section className="card danger-zone">
+          {league.status === "pending" && <section className="card danger-zone">
             <div className="card-head">
               <div>
                 <h2>退出聯賽</h2>
-                <p>刪除本隊在這個聯賽的成員、加入申請與尚未截止的場次；已封存的名單保留。聯賽本身保留給其他隊伍。</p>
+                <p>刪除本隊在這個聯賽的成員、加入申請與尚未截止的場次；已封存的名單保留。聯賽本身保留給其他隊伍。開賽後就不能退出。</p>
               </div>
             </div>
             <div className="card-foot">
@@ -226,7 +201,7 @@ export default async function RacePage({
                 <ConfirmButton className="danger" message={`確定要讓本隊退出「${race.name}」嗎？`}>退出聯賽</ConfirmButton>
               </form>
             </div>
-          </section>
+          </section>}
         </div>
       </div>
     </>

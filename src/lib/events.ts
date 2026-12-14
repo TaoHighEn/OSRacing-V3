@@ -1,6 +1,7 @@
 import { sql, type RaceEvent } from "./db";
+import { eventMatchColumns, eventMatchJoins, type EventMatch } from "./matches";
 
-export type EventView = RaceEvent & {
+export type EventView = RaceEvent & EventMatch & {
   race_name: string;
   note: string;
   yes: string[];
@@ -10,7 +11,7 @@ export type EventView = RaceEvent & {
 
 type SnapshotMember = { label: string; status: "yes" | "no" | null };
 
-type Row = RaceEvent & {
+type Row = RaceEvent & EventMatch & {
   race_name: string;
   note: string;
   snapshot: SnapshotMember[] | null;
@@ -35,7 +36,7 @@ function select(where: ReturnType<typeof sql>, order: ReturnType<typeof sql>, li
     SELECT e.id, e.team_id, e.race_id, e.event_date::text AS event_date, e.roster_token, e.start_time,
       e.deadline_at, e.closed_at, e.notified_at, e.notify_error, e.recipients,
       COALESCE(r.name, e.roster->>'race_name', '') AS race_name,
-      COALESCE(r.note, e.roster->>'note', '') AS note,
+      COALESCE(r.note, e.roster->>'note', '') AS note, ${eventMatchColumns()},
       CASE WHEN e.closed_at IS NOT NULL AND e.roster ? 'members' THEN (
         SELECT COALESCE(json_agg(json_build_object(
                  'label', COALESCE(player_label(p.name, p.nickname), m.value->>'label'),
@@ -53,7 +54,7 @@ function select(where: ReturnType<typeof sql>, order: ReturnType<typeof sql>, li
             WHERE rp.race_id = e.race_id
               AND NOT EXISTS (SELECT 1 FROM entries en WHERE en.event_id = e.id AND en.player_id = p.id)
             ORDER BY p.name, p.id) AS live_pending
-    FROM race_events e LEFT JOIN races r ON r.id = e.race_id
+    FROM race_events e LEFT JOIN races r ON r.id = e.race_id ${eventMatchJoins()}
     WHERE ${where} ORDER BY ${order} LIMIT ${limit}`;
 }
 

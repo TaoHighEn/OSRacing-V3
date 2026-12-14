@@ -22,6 +22,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   const items: NavItem[] = [
     { href: "/admin", label: "總覽", icon: "home", exact: true },
     { href: "/admin/races", label: "聯賽", icon: "target" },
+    { href: "/admin/matches", label: "賽程", icon: "calendar" },
     { href: "/admin/players", label: "成員", icon: "users" },
     { href: "/admin/applications", label: "入隊申請", icon: "flag", count: applications },
     { href: "/admin/requests", label: "聯賽申請", icon: "inbox", count: pending },

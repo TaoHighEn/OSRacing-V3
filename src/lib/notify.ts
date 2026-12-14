@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { eventNotice, eventReminder } from "./bot/messages";
-import { scheduleClose } from "./close";
-import { dailySendInstant, eventDeadline, formatDate, nextOccurrence, taipeiNow, weekdayOf } from "./dates";
-import { listByeDates, sql, type Race, type RaceEvent } from "./db";
+import { closeEvent, scheduleClose } from "./close";
+import { dailySendInstant, eventDeadline, formatDate, taipeiNow } from "./dates";
+import { sql, type Race, type RaceEvent } from "./db";
 import { multicast } from "./line";
 import { getLineChannel } from "./teams";
 import { getEventSummary, type EventSummary } from "./rsvp";
@@ -12,16 +12,31 @@ const eventColumns = () => sql`
   id, team_id, race_id, event_date::text AS event_date, roster_token, start_time, deadline_at,
   closed_at, notified_at, notify_error, recipients`;
 
-async function ensureEvent(race: Race, date: string): Promise<RaceEvent> {
+/** 某隊參加的聯賽，加上其中一場對戰。 */
+type RaceMatch = Race & { match_id: string; match_date: string };
+
+/** 開賽中的聯賽裡各隊的賽程（一隊一列）。場次一律由賽程產生，不再依每週比賽日推算。 */
+function raceMatches(where: ReturnType<typeof sql>) {
+  return sql<RaceMatch[]>`
+    SELECT r.id, r.team_id, r.league_id, r.notify_time, r.name, r.weekdays, r.start_time, r.signup_deadline, r.note, r.active,
+           m.id AS match_id, d.match_date::text AS match_date
+    FROM races r
+    JOIN leagues l ON l.id = r.league_id AND l.status = 'active'
+    JOIN league_rounds d ON d.league_id = l.id
+    JOIN league_matches m ON m.round_id = d.id AND r.team_id IN (m.home_team_id, m.away_team_id)
+    WHERE ${where} ORDER BY d.match_date, r.id`;
+}
+
+async function ensureEvent(race: RaceMatch): Promise<RaceEvent> {
   // signup_token 是舊版報名連結留下的欄位，仍為必填，填亂數即可。
   const signupToken = randomBytes(16).toString("base64url");
   const rosterToken = randomBytes(16).toString("base64url");
-  const deadline = eventDeadline(date, race.start_time, race.signup_deadline);
-  // DO UPDATE 為空操作，只為了在已存在時也能取回該列。
+  const deadline = eventDeadline(race.match_date, race.start_time, race.signup_deadline);
+  // 已存在時（例如先手動開了場次）沿用同一列。
   const [event] = await sql<RaceEvent[]>`
-    INSERT INTO race_events (team_id, race_id, event_date, signup_token, roster_token, start_time, deadline_at)
-    VALUES (${race.team_id}, ${race.id}, ${date}, ${signupToken}, ${rosterToken}, ${race.start_time}, ${deadline})
-    ON CONFLICT (race_id, event_date) DO UPDATE SET race_id = EXCLUDED.race_id
+    INSERT INTO race_events (team_id, race_id, match_id, event_date, signup_token, roster_token, start_time, deadline_at)
+    VALUES (${race.team_id}, ${race.id}, ${race.match_id}, ${race.match_date}, ${signupToken}, ${rosterToken}, ${race.start_time}, ${deadline})
+    ON CONFLICT (race_id, event_date) DO UPDATE SET match_id = EXCLUDED.match_id
     RETURNING ${eventColumns()}`;
   return event;
 }
@@ -85,18 +100,15 @@ export type NotifyResult = {
 };
 
 /**
- * 通知今天有比賽、且不是輪空日的聯賽（所有隊伍，或只限 teamId）。
+ * 通知今天有賽事的聯賽（所有隊伍，或只限 teamId）。
  * 每隊在自己設定的登記開始時間（notify_time）之後才發送；時鐘晚醒或補發時，只要還沒截止就照發。
  * 重複觸發不會重複發送。
  */
 export async function notifyToday(now: Date = new Date(), teamId?: string): Promise<NotifyResult[]> {
   const today = taipeiNow(now).date;
-  const races = await sql<Race[]>`
-    SELECT r.id, r.team_id, r.league_id, r.notify_time, r.name, r.weekdays, r.start_time, r.signup_deadline, r.note, r.active
-    FROM races r
-    WHERE r.active AND (${teamId ?? null}::bigint IS NULL OR r.team_id = ${teamId ?? null}) AND ${weekdayOf(today)} = ANY(r.weekdays)
-      AND NOT EXISTS (SELECT 1 FROM race_bye_dates b WHERE b.race_id = r.id AND b.bye_date = ${today})
-    ORDER BY r.id`;
+  const races = await raceMatches(
+    sql`r.active AND d.match_date = ${today} AND (${teamId ?? null}::bigint IS NULL OR r.team_id = ${teamId ?? null})`,
+  );
 
   const results: NotifyResult[] = [];
   for (const race of races) {
@@ -120,7 +132,7 @@ export async function notifyToday(now: Date = new Date(), teamId?: string): Prom
       continue;
     }
 
-    const event = await ensureEvent(race, today);
+    const event = await ensureEvent(race);
     // 先搶佔再發送，同時觸發時只有一方會拿到這一列；發送失敗時 send() 會釋放。
     const claimed = await sql`
       UPDATE race_events SET notified_at = now()
@@ -142,14 +154,29 @@ export async function notifyToday(now: Date = new Date(), teamId?: string): Prom
   return results;
 }
 
-/** 後台手動發送：建立（或沿用）最近一場，通知所有成員。回傳日期與人數。 */
+/**
+ * 為某場對戰開啟本隊的場次，開始登記與排賽（不發通知）。比賽當天自動通知時也會沿用同一場。
+ * 已過截止時間的場次會立刻封存，仍可排賽。
+ */
+export async function openMatchEvent(teamId: string, matchId: string, now: Date = new Date()): Promise<string> {
+  if (!/^\d+$/.test(matchId)) throw new Error("找不到賽事");
+  const [race] = await raceMatches(sql`r.team_id = ${teamId} AND m.id = ${matchId}`);
+  if (!race) throw new Error("找不到賽事，或聯賽不在開賽中");
+  const event = await ensureEvent(race);
+  if (!event.closed_at) {
+    if (event.deadline_at <= now) await closeEvent(event.id, now);
+    else await scheduleClose(event.id, event.deadline_at, now);
+  }
+  return event.id;
+}
+
+/** 後台手動發送：建立（或沿用）最近一場還沒截止的賽事，通知所有成員。回傳日期與人數。 */
 export async function sendNextEvent(teamId: string, raceId: string, now: Date = new Date()): Promise<{ date: string; recipients: number }> {
-  const [race] = await sql<Race[]>`
-    SELECT id, team_id, league_id, notify_time, name, weekdays, start_time, signup_deadline, note, active FROM races
-    WHERE id = ${raceId} AND team_id = ${teamId}`;
-  if (!race) throw new Error("找不到聯賽");
-  const date = nextOccurrence(race.weekdays, race.start_time, race.signup_deadline, await listByeDates(race.id), now);
-  const event = await ensureEvent(race, date);
+  const upcoming = await raceMatches(sql`r.id = ${raceId} AND r.team_id = ${teamId} AND d.match_date >= ${taipeiNow(now).date}`);
+  const race = upcoming.find((r) => eventDeadline(r.match_date, r.start_time, r.signup_deadline) > now);
+  if (!race) throw new Error("沒有即將進行的賽事（聯賽尚未開賽，或賽程已結束）");
+  const date = race.match_date;
+  const event = await ensureEvent(race);
   // 延後截止時間不會重開已封存的場次。
   if (event.closed_at) throw new Error(`${formatDate(date)} 這一場已截止封存`);
   await scheduleClose(event.id, event.deadline_at, now);

@@ -1,6 +1,7 @@
 import { sql, type Player } from "./db";
 
 export const NAME_MAX = 20;
+export const LEVEL_MAX = 20;
 
 /** 姓名與綽號的檢查。回傳錯誤訊息，正確則回傳 null。 */
 export function validateName(value: string, label: string, required: boolean): string | null {
@@ -12,7 +13,7 @@ export function validateName(value: string, label: string, required: boolean): s
 
 export async function findPlayerByLineUser(teamId: string, lineUserId: string): Promise<Player | null> {
   const [player] = await sql<Player[]>`
-    SELECT id, team_id, name, nickname, note, line_user_id, line_display_name, line_followed, registered_at
+    SELECT id, team_id, name, nickname, note, level, line_user_id, line_display_name, line_followed, registered_at
     FROM players WHERE team_id = ${teamId} AND line_user_id = ${lineUserId}`;
   return player ?? null;
 }

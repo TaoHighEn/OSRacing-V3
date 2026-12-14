@@ -1,6 +1,6 @@
 import { send as queueSend } from "@vercel/queue";
 import { sweepOverdue } from "./close";
-import { addDays, dailySendInstant, nextNotifyInstant, taipeiNow } from "./dates";
+import { addDays, dailySendInstant, taipeiNow } from "./dates";
 import { getSetting, setSetting, sql } from "./db";
 import { notifyToday, type NotifyResult } from "./notify";
 import { ensureAllRichMenus } from "./richmenu";
@@ -27,17 +27,20 @@ function currentDeployment(): string | null {
   return process.env.VERCEL_ENV === "production" ? (process.env.VERCEL_DEPLOYMENT_ID ?? null) : null;
 }
 
-type WakeRace = { name: string; team_id: string; weekdays: number[]; bye_dates: string[]; notify_time: string };
-
-function wakeRaces(teamId?: string, onlyReachable = false) {
-  return sql<WakeRace[]>`
-    SELECT r.name, r.team_id, r.weekdays, r.notify_time,
-           ARRAY(SELECT b.bye_date::text FROM race_bye_dates b WHERE b.race_id = r.id) AS bye_dates
+/** 開賽中聯賽的賽程裡，還沒到的登記通知時間。onlyReachable：只算有成員收得到通知的。 */
+async function upcomingNotices(now: Date, teamId?: string, onlyReachable = false): Promise<{ name: string; at: Date }[]> {
+  const rows = await sql<{ name: string; notify_time: string; match_date: string }[]>`
+    SELECT r.name, r.notify_time, d.match_date::text AS match_date
     FROM races r
-    WHERE r.active AND (${teamId ?? null}::bigint IS NULL OR r.team_id = ${teamId ?? null})
+    JOIN leagues l ON l.id = r.league_id AND l.status = 'active'
+    JOIN league_rounds d ON d.league_id = l.id
+    JOIN league_matches m ON m.round_id = d.id AND r.team_id IN (m.home_team_id, m.away_team_id)
+    WHERE r.active AND d.match_date >= ${taipeiNow(now).date}
+      AND (${teamId ?? null}::bigint IS NULL OR r.team_id = ${teamId ?? null})
       AND (${!onlyReachable} OR EXISTS (
         SELECT 1 FROM race_players rp JOIN players p ON p.id = rp.player_id
         WHERE rp.race_id = r.id AND p.line_user_id IS NOT NULL AND p.line_followed))`;
+  return rows.map((r) => ({ name: r.name, at: dailySendInstant(r.match_date, r.notify_time) })).filter((r) => r.at > now);
 }
 
 /** 下一次要醒來的時間：最近一個要發通知的時間點，最晚是下一個 10:00。 */
@@ -45,10 +48,7 @@ export async function nextWakeAt(now: Date = new Date()): Promise<Date> {
   const today = taipeiNow(now).date;
   const heartbeat = dailySendInstant(today) > now ? dailySendInstant(today) : dailySendInstant(addDays(today, 1));
   let next = heartbeat;
-  for (const race of await wakeRaces()) {
-    const at = nextNotifyInstant(race.weekdays, race.bye_dates, race.notify_time, now);
-    if (at && at < next) next = at;
-  }
+  for (const { at } of await upcomingNotices(now)) if (at < next) next = at;
   return next;
 }
 
@@ -111,14 +111,11 @@ export async function forwardWakeToProduction(): Promise<void> {
   if (!res.ok) throw new Error(`時鐘工作失敗 ${res.status}：${await res.text()}`);
 }
 
-/** 這個隊伍下一次真的會自動發送的時間與聯賽。依比賽日、輪空日、登記開始時間與已註冊 LINE 的成員計算。 */
+/** 這個隊伍下一次真的會自動發送的時間與聯賽。依賽程、登記開始時間與已註冊 LINE 的成員計算。 */
 export async function nextAutoSend(teamId: string, now: Date = new Date()): Promise<{ date: string; time: string; races: string[] } | null> {
-  const dated = (await wakeRaces(teamId, true)).map((race) => ({
-    name: race.name,
-    at: nextNotifyInstant(race.weekdays, race.bye_dates, race.notify_time, now),
-  }));
-  const times = dated.flatMap((race) => (race.at ? [race.at.getTime()] : [])).sort((a, b) => a - b);
-  if (times.length === 0) return null;
-  const { date, time } = taipeiNow(new Date(times[0]));
-  return { date, time, races: dated.filter((race) => race.at?.getTime() === times[0]).map((race) => race.name) };
+  const notices = await upcomingNotices(now, teamId, true);
+  if (notices.length === 0) return null;
+  const first = Math.min(...notices.map((n) => n.at.getTime()));
+  const { date, time } = taipeiNow(new Date(first));
+  return { date, time, races: notices.filter((n) => n.at.getTime() === first).map((n) => n.name) };
 }

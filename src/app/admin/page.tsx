@@ -9,6 +9,9 @@ import { listOpenEvents } from "@/lib/events";
 import { listPendingRequests } from "@/lib/memberships";
 import { EventCard } from "./event-card";
 import { RequestsList } from "./requests-list";
+import { listOfficers } from "@/lib/officers";
+import { listTeamOpenMatches } from "@/lib/matches";
+import { MatchTable } from "@/components/match";
 import { Empty, FlashMessage, PageHead, type Flash } from "./shared";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +22,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   await ensureDailyClock();
   await sweepOverdue();
 
-  const [next, events, requests, [counts]] = await Promise.all([
+  const [next, events, requests, [counts], officers, openMatches] = await Promise.all([
     nextAutoSend(team.id),
     listOpenEvents(team.id),
     listPendingRequests(team.id),
@@ -27,9 +30,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       SELECT (SELECT count(*)::int FROM players WHERE team_id = ${team.id}) AS players,
              (SELECT count(*)::int FROM players WHERE team_id = ${team.id} AND line_user_id IS NOT NULL) AS line_players,
              (SELECT count(*)::int FROM races WHERE team_id = ${team.id} AND active) AS races`,
+    listOfficers(team.id),
+    listTeamOpenMatches(team.id),
   ]);
   const players = await Promise.all(events.map((e) => listEventPlayers(e.id, e.race_id)));
   const today = taipeiNow().date;
+  const current = openMatches.filter((m) => m.match_date === today || m.status === "ready" || m.status === "review");
 
   return (
     <>
@@ -38,6 +44,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         subtitle={`今天是 ${formatDate(today)}`}
       />
       <FlashMessage flash={flash} />
+      {!officers.some((o) => o.reachable) && (
+        <div className="alert warn">
+          <span>還沒有收得到通知的隊長，新隊員申請、雙方排賽與戰績確認都不會送達。<Link href="/admin/settings">前往設定隊長</Link></span>
+        </div>
+      )}
 
       <div className="stats">
         <div className="stat">
@@ -63,6 +74,18 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <span className="hint">{next ? next.races.join("、") : "需有啟用且有 LINE 成員的聯賽"}</span>
         </div>
       </div>
+
+      {current.length > 0 && (
+        <section className="card">
+          <div className="card-head"><h2>當日賽事</h2><Link href="/admin/matches">全部賽程 →</Link></div>
+          <MatchTable
+            matches={current}
+            teamId={team.id}
+            showLeague
+            action={(m) => <a className="button sm primary" href={`/match/${m.sid}`} target="_blank" rel="noreferrer">{m.status === "review" ? "確認戰績" : "開啟當日賽事"}</a>}
+          />
+        </section>
+      )}
 
       <div className="grid grid-main">
         <div>

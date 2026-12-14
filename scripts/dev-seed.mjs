@@ -20,11 +20,11 @@ const todayIdx = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(today
 // 第一個隊伍由 schema 建立（帳號 osracing，首次登入用 ADMIN_PASSWORD）。
 const [{ id: T1 }] = await sql`SELECT min(id) AS id FROM teams`;
 
-// 聯賽由各隊共用；races 是「某隊參加某聯賽」，登記時間各隊自訂（開發時設 00:00，隨時可測通知）。
+// 聯賽由系統管理員建立，各隊參加；races 是「某隊參加某聯賽」，登記時間各隊自訂（開發時設 00:00，隨時可測通知）。
 async function addLeague(teamId, name, weekdays, startTime, deadline, note, items = []) {
   const [league] = await sql`
-    INSERT INTO leagues (name, weekdays, start_time, note, created_by_team)
-    VALUES (${name}, ${weekdays}, ${startTime}, ${note}, ${teamId}) RETURNING id`;
+    INSERT INTO leagues (name, weekdays, start_time, note)
+    VALUES (${name}, ${weekdays}, ${startTime}, ${note}) RETURNING id`;
   for (const [i, [itemName, slots]] of items.entries()) {
     await sql`INSERT INTO league_items (league_id, name, slots, position) VALUES (${league.id}, ${itemName}, ${slots}, ${i + 1})`;
   }
@@ -108,5 +108,42 @@ const t2players = await sql`
   RETURNING id`;
 for (const { id } of t2players) await sql`INSERT INTO race_players (race_id, player_id) VALUES (${t2race.id}, ${id})`;
 
-console.log("[seed] 已建立範例資料：隊伍 OSRacing（3 個聯賽、6 位成員、3 場歷史場次、2 筆待審核申請）與台中鏢客。");
+for (const { id } of t2players) {
+  await sql`
+    INSERT INTO race_players (race_id, player_id)
+    SELECT id, ${id} FROM races WHERE team_id = ${T2} AND league_id = ${races[0].league_id}`;
+}
+
+// 隊長、副隊長、主店與等級。
+await sql`
+  UPDATE teams SET captain_player_id = ${p3}, vice_captain_player_id = ${p1}, venue_name = 'OSRacing 飛鏢館', venue_address = '台北市信義區松高路 1 號'
+  WHERE id = ${T1}`;
+await sql`
+  UPDATE teams SET captain_player_id = ${t2players[0].id}, venue_name = '台中鏢客主店', venue_address = '台中市北屯區文心路四段 100 號'
+  WHERE id = ${T2}`;
+await sql`UPDATE players SET level = CASE name WHEN '陳志豪' THEN 'Rt.12' WHEN '吳宗翰' THEN 'Rt.10' ELSE 'Rt.6' END, level_updated_at = now() WHERE line_user_id IS NOT NULL`;
+
+// 已開賽的聯賽：4 隊單循環，第一輪就是今天（OSRacing 主場對台中鏢客）。其他聯賽維持待開賽，可以在系統管理試開賽。
+const others = [];
+for (const [name, login, address] of [['夜鷹飛鏢隊', 'hawk', '新北市板橋區縣民大道 2 段 7 號'], ['高雄港都隊', 'kaohsiung', '']]) {
+  const [team] = await sql`
+    INSERT INTO teams (name, login, password_hash, venue_address) VALUES (${name}, ${login}, ${await hashPassword(login + "123")}, ${address}) RETURNING id`;
+  await sql`INSERT INTO races (team_id, league_id, notify_time) VALUES (${team.id}, ${races[0].league_id}, '00:00')`;
+  others.push(team.id);
+}
+const [T3, T4] = others;
+const rounds = [[[T1, T2], [T3, T4]], [[T3, T1], [T2, T4]], [[T1, T4], [T3, T2]]];
+for (const [i, round] of rounds.entries()) {
+  const [{ id }] = await sql`
+    INSERT INTO league_rounds (league_id, round_no, match_date)
+    VALUES (${races[0].league_id}, ${i + 1}, (now() AT TIME ZONE 'Asia/Taipei')::date + ${i * 7}::int) RETURNING id`;
+  for (const [j, [home, away]] of round.entries()) {
+    await sql`
+      INSERT INTO league_matches (round_id, home_team_id, away_team_id, scorer_team_id, sid)
+      VALUES (${id}, ${home}, ${away}, ${home}, ${`seed-match-${i + 1}-${j + 1}`})`;
+  }
+}
+await sql`UPDATE leagues SET status = 'active', format = 'single', started_at = now() WHERE id = ${races[0].league_id}`;
+
+console.log("[seed] 已建立範例資料：4 個隊伍、4 個聯賽（1 個開賽中、3 個待開賽）。今天的當日賽事：/match/seed-match-1-1");
 await sql.end();

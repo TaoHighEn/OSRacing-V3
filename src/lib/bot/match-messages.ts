@@ -1,0 +1,122 @@
+// 給隊長、副隊長的訊息：入隊申請、雙方排賽、戰績確認。
+import type { Application, ApplicationStatus } from "../accounts";
+import { formatDate, formatInstant } from "../dates";
+import { playerLabel } from "../db";
+import type { LineMessage } from "../line";
+import { summarizeAwards, teamName, venueText, type Match, type MatchGame, type MatchDetail } from "../matches";
+import { kit, text } from "./messages";
+
+const { C, flex, t, row, postbackButton, uriButton, header, bubble, pill, separator } = kit;
+
+// ---- 入隊申請 -----------------------------------------------------------------
+
+export function applicationRequest(
+  app: Application,
+  applicant: { name: string; nickname: string; line_display_name: string },
+): LineMessage {
+  return flex(
+    `📥 新隊員申請：${playerLabel(applicant)} 想加入 ${app.team_name}`,
+    bubble({
+      header: header("入隊申請・請隊長確認", app.team_name),
+      body: [
+        row("姓名", applicant.name),
+        row("綽號", applicant.nickname || "—"),
+        row("LINE", applicant.line_display_name || "—"),
+        row("申請", formatInstant(app.requested_at)),
+        t("隊長或副隊長其中一人回覆即可，結果會由飛鏢聯賽管理員通知對方。", { color: C.muted, size: "xs", margin: "md" }),
+      ],
+      footer: [
+        postbackButton("核准加入", { a: "app_decide", i: app.id, s: "yes" }, "primary", C.yes, `核准 ${applicant.name}`),
+        postbackButton("婉拒", { a: "app_decide", i: app.id, s: "no" }, "secondary", undefined, `婉拒 ${applicant.name}`),
+      ],
+    }),
+  );
+}
+
+export function applicationDecided(name: string, approved: boolean, note: string): LineMessage {
+  return text(`${approved ? "✅ 已核准" : "已婉拒"} ${name} 的入隊申請。\n${note}`);
+}
+
+const STATUS: Record<ApplicationStatus, string> = {
+  pending: "待確認",
+  approved: "已核准",
+  rejected: "已婉拒",
+  cancelled: "對方已撤回",
+  removed: "已移出隊伍",
+};
+
+export function applicationAlready(name: string, status: ApplicationStatus, by: string): LineMessage {
+  return text(`${name} 的申請已處理過：${STATUS[status]}${by ? `（${by}）` : ""}。`);
+}
+
+export function officerOnly(): LineMessage {
+  return text("只有本隊目前的隊長、副隊長可以審核入隊申請。");
+}
+
+// ---- 賽事 -------------------------------------------------------------------
+
+function matchRows(match: Match) {
+  return [
+    t(`${match.home_name}（主） vs ${match.away_name}（客）`, { weight: "bold", size: "md" }),
+    row("日期", `${formatDate(match.match_date)} ${match.start_time}`),
+    row("地點", venueText(match)),
+  ];
+}
+
+function names(game: MatchGame, teamId: string): string {
+  return game.players.filter((p) => p.team_id === teamId).map((p) => p.label).join("、") || "未排";
+}
+
+/** 兩隊都送出排賽後，把雙方的安排傳給兩隊隊長、副隊長。 */
+export function lineupsExchanged(match: Match, detail: MatchDetail, url: string): LineMessage {
+  return flex(
+    `📋 ${match.league_name} 第 ${match.round_no} 輪：${match.home_name} vs ${match.away_name} 雙方排賽`,
+    bubble({
+      size: "mega",
+      header: header(`${match.league_name}・第 ${match.round_no} 輪`, "雙方排賽"),
+      body: [
+        ...matchRows(match),
+        ...detail.games.flatMap((game) => [
+          separator(),
+          t(game.name, { weight: "bold", margin: "md" }),
+          row(match.home_name, names(game, match.home_team_id)),
+          row(match.away_name, names(game, match.away_team_id)),
+        ]),
+        t("勝敗場由一位隊長登記即可（預設主隊，可在頁面改由客隊登記），Award 由雙方各自登記自己的隊員。", {
+          color: C.muted,
+          size: "xs",
+          margin: "lg",
+        }),
+      ],
+      footer: [uriButton("開啟當日賽事", url, "primary", C.brand)],
+    }),
+  );
+}
+
+/** 勝敗填滿、戰績上傳後，請雙方隊長檢視明細並確認。changed：確認後又有變更。 */
+export function resultUploaded(match: Match, detail: MatchDetail, url: string, changed: boolean): LineMessage {
+  return flex(
+    `${changed ? "⚠️ 戰績有變更，請重新確認" : "🏁 戰績已上傳，請確認"}：${match.home_name} ${match.home_wins}：${match.away_wins} ${match.away_name}`,
+    bubble({
+      size: "mega",
+      header: header(
+        changed ? "戰績有變更・請重新確認" : "當日賽事結果・請隊長確認",
+        `${match.home_wins}：${match.away_wins}`,
+        changed ? C.wait : C.brand,
+      ),
+      body: [
+        ...matchRows(match),
+        ...detail.games.flatMap((game) => [
+          separator(),
+          t(game.name, { weight: "bold", margin: "md" }),
+          pill(`勝：${teamName(match, game.winner_team_id)}`, C.yes),
+          ...[match.home_team_id, match.away_team_id].flatMap((id) =>
+            summarizeAwards(game.awards, id).map((a) => t(`${a.label}：${a.awards}`, { size: "xs", color: C.grey })),
+          ),
+        ]),
+        t("雙方都同意後會列入歷史賽事，之後不能再修改；如有疑問請洽系統管理員。", { color: C.muted, size: "xs", margin: "lg" }),
+      ],
+      footer: [uriButton("檢視並確認", url, "primary", C.brand)],
+    }),
+  );
+}

@@ -16,9 +16,14 @@ import {
 } from "@/lib/system";
 import { sql } from "@/lib/db";
 import { ensureDailyClock } from "@/lib/clock";
+import { formatDate } from "@/lib/dates";
+import { finishLeague, parseStart, startLeague, type StartResult } from "@/lib/league-lifecycle";
+import { returnLineup } from "@/lib/match-day";
+import { describeTeamPush, notifyMatch } from "@/lib/match-notify";
+import { getMatch, getMatchDetail } from "@/lib/matches";
 import {
   addItem,
-  createSystemLeague,
+  createLeague,
   deleteItem,
   deleteLeague,
   getLeague,
@@ -167,12 +172,12 @@ export async function removeSystemAdmin(lineUserId: string) {
   back(SETTINGS, "ok", "已移除這位管理員，之後不會再收到通知，選單改回玩家選單");
 }
 
-/** 系統管理員可以刪除任何聯賽（隊伍管理員只能刪除自己隊伍建立的）。 */
 export async function deleteLeagueSystemAction(leagueId: string) {
   await requireSystemAdmin();
   const league = await getLeague(leagueId);
   if (!league) back("/system/leagues", "error", "找不到聯賽");
-  await deleteLeague(leagueId);
+  const error = await deleteLeague(leagueId);
+  if (error) back(leaguePath(leagueId), "error", error);
   back("/system/leagues", "ok", `已刪除聯賽「${league.name}」`);
 }
 
@@ -184,8 +189,8 @@ export async function createLeagueSystemAction(formData: FormData) {
   await requireSystemAdmin();
   const input = parseLeague(formData);
   if ("error" in input) back("/system/leagues", "error", input.error);
-  const leagueId = await createSystemLeague(input);
-  back(leaguePath(leagueId), "ok", `已建立聯賽「${input.name}」，請新增比賽項目；各隊可在自己的「聯賽」頁參加`);
+  const leagueId = await createLeague(input);
+  back(leaguePath(leagueId), "ok", `已建立聯賽「${input.name}」，請新增比賽項目；各隊可在自己的「聯賽」頁參加，到齊後再開賽`);
 }
 
 export async function updateLeagueSystemAction(leagueId: string, formData: FormData) {
@@ -200,13 +205,22 @@ export async function updateLeagueSystemAction(leagueId: string, formData: FormD
   back(path, "ok", "聯賽資訊已更新，所有參加的隊伍一起生效");
 }
 
+/** 比賽項目的修改在開賽後會被拒絕，把原因顯示在聯賽頁。 */
+async function itemChange<T>(path: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    back(path, "error", errorMessage(err));
+  }
+}
+
 export async function addItemSystemAction(leagueId: string, formData: FormData) {
   await requireSystemAdmin();
   const path = leaguePath(leagueId);
   if (!(await getLeague(leagueId))) back("/system/leagues", "error", "找不到聯賽");
   const item = parseItem(formData);
   if ("error" in item) back(path, "error", item.error);
-  await addItem(leagueId, item);
+  await itemChange(path, () => addItem(leagueId, item));
   back(path, "ok", `已新增項目「${item.name}」`);
 }
 
@@ -215,19 +229,72 @@ export async function updateItemSystemAction(leagueId: string, itemId: string, f
   const path = leaguePath(leagueId);
   const item = parseItem(formData);
   if ("error" in item) back(path, "error", item.error);
-  if (!(await updateItem(leagueId, itemId, item))) back(path, "error", "找不到項目");
+  if (!(await itemChange(path, () => updateItem(leagueId, itemId, item)))) back(path, "error", "找不到項目");
   back(path, "ok", `已更新項目「${item.name}」`);
 }
 
 export async function moveItemSystemAction(leagueId: string, itemId: string, direction: -1 | 1) {
   await requireSystemAdmin();
-  await moveItem(leagueId, itemId, direction);
+  await itemChange(leaguePath(leagueId), () => moveItem(leagueId, itemId, direction));
   revalidatePath(leaguePath(leagueId));
   redirect(leaguePath(leagueId));
 }
 
 export async function deleteItemSystemAction(leagueId: string, itemId: string) {
   await requireSystemAdmin();
-  await deleteItem(leagueId, itemId);
+  await itemChange(leaguePath(leagueId), () => deleteItem(leagueId, itemId));
   back(leaguePath(leagueId), "ok", "項目已刪除，各隊已排的人員一併移除");
+}
+
+// ---- 開賽與賽事 ----
+
+export async function startLeagueAction(leagueId: string, formData: FormData) {
+  await requireSystemAdmin();
+  const path = leaguePath(leagueId);
+  const input = parseStart(formData);
+  if ("error" in input) back(path, "error", input.error);
+  let result: StartResult;
+  try {
+    result = await startLeague(leagueId, input);
+  } catch (err) {
+    back(path, "error", `無法開賽：${errorMessage(err)}`);
+  }
+  await ensureDailyClock();
+  back(
+    path,
+    "ok",
+    `已開賽：${result.teams} 隊、共 ${result.rounds} 輪 ${result.matches} 場，${formatDate(result.firstDate)} 到 ${formatDate(result.lastDate)}。賽程已固定`,
+  );
+}
+
+export async function finishLeagueAction(leagueId: string) {
+  await requireSystemAdmin();
+  if (!(await finishLeague(leagueId))) back(leaguePath(leagueId), "error", "只有開賽中的聯賽可以完賽");
+  back(leaguePath(leagueId), "ok", "聯賽已完賽");
+}
+
+const matchPath = (matchId: string) => `/system/matches/${matchId}`;
+
+export async function returnLineupAction(matchId: string, teamId: string) {
+  await requireSystemAdmin();
+  try {
+    await returnLineup(matchId, teamId);
+  } catch (err) {
+    back(matchPath(matchId), "error", errorMessage(err));
+  }
+  back(matchPath(matchId), "ok", "已退回排賽，請該隊修改後重新送出；兩隊都送出後會重新通知雙方隊長");
+}
+
+/** 重新傳送目前階段的 LINE 通知：比賽中傳雙方排賽，待確認時傳戰績給還沒確認的隊伍。 */
+export async function resendMatchNoticeAction(matchId: string) {
+  await requireSystemAdmin();
+  const match = await getMatch(matchId);
+  if (!match) back("/system/matches", "error", "找不到賽事");
+  if (match.status !== "ready" && match.status !== "review") back(matchPath(matchId), "error", "目前沒有需要通知的內容");
+  const { confirmed_teams } = await getMatchDetail(match, "all");
+  const pushes =
+    match.status === "ready"
+      ? await notifyMatch(matchId, "lineups")
+      : await notifyMatch(matchId, "result", [match.home_team_id, match.away_team_id].filter((id) => !confirmed_teams.includes(id)));
+  back(matchPath(matchId), "ok", describeTeamPush(pushes));
 }

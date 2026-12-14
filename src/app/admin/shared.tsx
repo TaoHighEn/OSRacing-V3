@@ -56,14 +56,14 @@ export function Empty({ icon, children }: { icon: string; children: ReactNode })
 }
 
 /** 聯賽資訊（各隊共用）：名稱、比賽日、開賽時間、說明。 */
-export function LeagueFields({ league }: { league?: Pick<Race, "name" | "weekdays" | "start_time" | "note"> }) {
+export function LeagueFields({ league, locked }: { league?: Pick<Race, "name" | "weekdays" | "start_time" | "note">; /** 開賽後不能改比賽日與開賽時間。 */ locked?: boolean }) {
   return (
     <>
       <label className="field">
         <span>聯賽名稱</span>
         <input type="text" name="name" required maxLength={40} defaultValue={league?.name} placeholder="例如：週五 GT 聯賽" />
       </label>
-      <fieldset>
+      <fieldset inert={locked}>
         <legend>每週比賽日</legend>
         <div className="chips">
           {WEEKDAY_LABELS.map((label, day) => (
@@ -75,7 +75,7 @@ export function LeagueFields({ league }: { league?: Pick<Race, "name" | "weekday
         </div>
       </fieldset>
       <div className="fields">
-        <label className="field">
+        <label className="field" inert={locked}>
           <span>開賽時間</span>
           <input type="time" name="start_time" required defaultValue={league?.start_time ?? "20:00"} />
         </label>

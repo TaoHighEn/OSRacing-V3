@@ -8,10 +8,6 @@ import {
   formatDate,
   formatInstant,
   isValidDate,
-  nextOccurrence,
-  nextRaceSendDate,
-  nextSendDate,
-  nextNotifyInstant,
   validateSignupTimes,
   taipeiNow,
   weekdayOf,
@@ -73,52 +69,7 @@ describe("當天 10:00 發送", () => {
   });
 });
 
-describe("下一場日期", () => {
-  // 2026-11-06 是週五
-  it("今天比賽且未截止就是今天", () => {
-    expect(nextOccurrence([5], "20:00", null, [], new Date("2026-11-06T11:29:00Z"))).toBe("2026-11-06");
-  });
-  it("已過截止時間（即使還沒開賽）就跳到下週", () => {
-    expect(nextOccurrence([5], "20:00", null, [], new Date("2026-11-06T11:30:00Z"))).toBe("2026-11-13");
-  });
-  it("依指定的截止時間判斷", () => {
-    expect(nextOccurrence([5], "20:00", "19:55", [], new Date("2026-11-06T11:30:00Z"))).toBe("2026-11-06");
-  });
-  it("多個比賽日取最近的", () => {
-    expect(nextOccurrence([1, 6], "20:00", null, [], new Date("2026-11-06T13:00:00Z"))).toBe("2026-11-07");
-  });
-  it("明天凌晨開賽且今晚已截止就跳過", () => {
-    expect(nextOccurrence([6], "00:10", null, [], new Date("2026-11-06T15:45:00Z"))).toBe("2026-11-14");
-  });
-  it("跳過輪空日，連續輪空也可以", () => {
-    const now = new Date("2026-11-06T01:00:00Z");
-    expect(nextOccurrence([5], "20:00", null, ["2026-11-06"], now)).toBe("2026-11-13");
-    expect(nextOccurrence([5], "20:00", null, ["2026-11-06", "2026-11-13"], now)).toBe("2026-11-20");
-  });
-});
-
-describe("下次自動發送的日期", () => {
-  // 2026-11-05 週四、11-06 週五、11-08 週日
-  it("只有週日比賽時，週四晚上的下次發送是週日", () => {
-    expect(nextRaceSendDate([0], [], "2026-11-06")).toBe("2026-11-08");
-  });
-  it("當天就是比賽日", () => {
-    expect(nextRaceSendDate([5], [], "2026-11-06")).toBe("2026-11-06");
-  });
-  it("跳過輪空日", () => {
-    expect(nextRaceSendDate([5, 0], ["2026-11-06"], "2026-11-06")).toBe("2026-11-08");
-    expect(nextRaceSendDate([0], ["2026-11-08"], "2026-11-06")).toBe("2026-11-15");
-  });
-  it("沒有比賽日回傳 null", () => {
-    expect(nextRaceSendDate([], [], "2026-11-06")).toBeNull();
-  });
-});
-
 describe("時鐘與日期驗證", () => {
-  it("10:00 前的下次喚醒是今天，10:00 起是明天", () => {
-    expect(nextSendDate(new Date("2026-11-06T01:59:59Z"))).toBe("2026-11-06");
-    expect(nextSendDate(new Date("2026-11-06T02:00:00Z"))).toBe("2026-11-07");
-  });
   it("檢查日期是否真實存在", () => {
     expect(isValidDate("2026-11-06")).toBe(true);
     expect(isValidDate("2026-02-30")).toBe(false);
@@ -199,14 +150,5 @@ describe("各隊登記時間", () => {
     expect(validateSignupTimes("20:00", "19:40", null)).toContain("必須晚於登記開始時間");
     expect(validateSignupTimes("20:00", "10:00", "20:30")).toContain("不可晚於開賽時間");
     expect(validateSignupTimes("20:00", "9:00", null)).toContain("格式");
-  });
-
-  it("下一次發送時間：依各隊的登記開始時間、跳過輪空日", () => {
-    // 2026-11-06 是週五
-    const at = (iso: string) => nextNotifyInstant([5], [], "12:30", new Date(iso))?.toISOString();
-    expect(at("2026-11-06T04:00:00+08:00")).toBe("2026-11-06T04:30:00.000Z");
-    expect(at("2026-11-06T13:00:00+08:00")).toBe("2026-11-13T04:30:00.000Z");
-    expect(nextNotifyInstant([5], ["2026-11-06"], "12:30", new Date("2026-11-06T04:00:00+08:00"))?.toISOString()).toBe("2026-11-13T04:30:00.000Z");
-    expect(nextNotifyInstant([], [], "12:30")).toBeNull();
   });
 });

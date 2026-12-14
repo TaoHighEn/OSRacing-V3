@@ -2,9 +2,10 @@ import { closeEvent } from "./close";
 import { formatDate, formatInstant } from "./dates";
 import { sql } from "./db";
 import { recordEntry, type EntrySource, type EntryStatus } from "./entries";
+import { eventMatchColumns, eventMatchJoins, type EventMatch } from "./matches";
 import { findPlayerByLineUser } from "./players";
 
-export type EventSummary = {
+export type EventSummary = EventMatch & {
   id: string;
   team_id: string;
   race_id: string | null;
@@ -31,8 +32,9 @@ export async function getEventSummary(eventId: string): Promise<EventSummary | n
   const [event] = await sql<EventSummary[]>`
     SELECT e.id, e.team_id, e.race_id, COALESCE(r.name, e.roster->>'race_name', '') AS race_name,
            COALESCE(r.note, e.roster->>'note', '') AS note,
-           e.event_date::text AS event_date, e.start_time, e.deadline_at, e.closed_at, e.roster_token
-    FROM race_events e LEFT JOIN races r ON r.id = e.race_id
+           e.event_date::text AS event_date, e.start_time, e.deadline_at, e.closed_at, e.roster_token,
+           ${eventMatchColumns()}
+    FROM race_events e LEFT JOIN races r ON r.id = e.race_id ${eventMatchJoins()}
     WHERE e.id = ${eventId}`;
   return event ?? null;
 }
@@ -94,11 +96,13 @@ export type OpenEventForPlayer = EventSummary & { status: EntryStatus | null };
 export async function listOpenEventsForPlayer(playerId: string, now: Date = new Date()) {
   return sql<OpenEventForPlayer[]>`
     SELECT e.id, e.team_id, e.race_id, r.name AS race_name, r.note, e.event_date::text AS event_date, e.start_time,
-           e.deadline_at, e.closed_at, e.roster_token, en.status
+           e.deadline_at, e.closed_at, e.roster_token, en.status,
+           ${eventMatchColumns()}
     FROM race_events e
     JOIN races r ON r.id = e.race_id
     JOIN race_players rp ON rp.race_id = e.race_id AND rp.player_id = ${playerId}
     LEFT JOIN entries en ON en.event_id = e.id AND en.player_id = ${playerId}
+    ${eventMatchJoins()}
     WHERE e.closed_at IS NULL AND e.deadline_at > ${now} AND e.notified_at IS NOT NULL
     ORDER BY e.deadline_at`;
 }

@@ -353,3 +353,173 @@ BEGIN
     DROP TABLE line_sessions;
   END IF;
 END $$;
+
+
+-- V4 版：隊長／主店、聯賽開賽與賽程、排賽交換、當日賽事、歷史賽事 -------------------
+
+-- 隊長、副隊長（都可為 NULL）。沒有設定隊長時，由機器人擁有人（LINE Developers 的「Your user ID」）擔任隊長。
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS captain_player_id BIGINT REFERENCES players(id) ON DELETE SET NULL;
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS vice_captain_player_id BIGINT REFERENCES players(id) ON DELETE SET NULL;
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS owner_line_user_id TEXT;
+-- 主店。賽程只記主隊是誰，地址一律由這裡關聯查詢。
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS venue_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS venue_address TEXT NOT NULL DEFAULT '';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'teams_officers_differ') THEN
+    ALTER TABLE teams ADD CONSTRAINT teams_officers_differ CHECK (captain_player_id <> vice_captain_player_id);
+  END IF;
+END $$;
+
+-- 隊員等級。資料來源待定，目前由各隊手動輸入（manual）。
+ALTER TABLE players ADD COLUMN IF NOT EXISTS level TEXT NOT NULL DEFAULT '';
+ALTER TABLE players ADD COLUMN IF NOT EXISTS level_source TEXT NOT NULL DEFAULT 'manual';
+ALTER TABLE players ADD COLUMN IF NOT EXISTS level_updated_at TIMESTAMPTZ;
+
+-- 入隊申請由誰決定（隊長、副隊長或主控台），回報給系統管理員。
+ALTER TABLE team_applications ADD COLUMN IF NOT EXISTS decided_by TEXT NOT NULL DEFAULT '';
+
+-- 聯賽狀態：pending 待開賽、active 開賽、finished 完賽。賽制：single 單循環、double 雙循環。
+ALTER TABLE leagues ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'active', 'finished'));
+ALTER TABLE leagues ADD COLUMN IF NOT EXISTS format TEXT CHECK (format IN ('single', 'double'));
+ALTER TABLE leagues ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ;
+ALTER TABLE leagues ADD COLUMN IF NOT EXISTS finished_at TIMESTAMPTZ;
+
+-- 賽程的輪次（每輪一個比賽日）。
+CREATE TABLE IF NOT EXISTS league_rounds (
+  id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  league_id   BIGINT NOT NULL REFERENCES leagues(id) ON DELETE CASCADE,
+  round_no    INT NOT NULL,
+  match_date  DATE NOT NULL,
+  UNIQUE (league_id, round_no),
+  UNIQUE (league_id, match_date)
+);
+
+-- 對戰。sid 是兩隊共用的當日賽事代碼。
+-- scheduled：等待兩隊排賽；ready：兩隊排賽已交換、比賽進行中；review：勝敗已填滿並上傳，等雙方確認；confirmed：已列入歷史賽事。
+CREATE TABLE IF NOT EXISTS league_matches (
+  id                   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  round_id             BIGINT NOT NULL REFERENCES league_rounds(id) ON DELETE CASCADE,
+  home_team_id         BIGINT NOT NULL REFERENCES teams(id),
+  away_team_id         BIGINT NOT NULL REFERENCES teams(id),
+  sid                  TEXT NOT NULL UNIQUE,
+  status               TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'ready', 'review', 'confirmed')),
+  scorer_team_id       BIGINT NOT NULL REFERENCES teams(id),      -- 由哪一隊的隊長登記勝敗，預設主隊
+  revision             INT NOT NULL DEFAULT 0,                    -- 戰績每次變更加一，確認時比對是否看的是最新內容
+  lineups_exchanged_at TIMESTAMPTZ,
+  submitted_at         TIMESTAMPTZ,
+  confirmed_at         TIMESTAMPTZ,
+  CHECK (home_team_id <> away_team_id),
+  CHECK (scorer_team_id IN (home_team_id, away_team_id)),
+  UNIQUE (round_id, home_team_id),
+  UNIQUE (round_id, away_team_id)
+);
+CREATE INDEX IF NOT EXISTS league_matches_home_idx ON league_matches (home_team_id);
+CREATE INDEX IF NOT EXISTS league_matches_away_idx ON league_matches (away_team_id);
+
+-- 各隊的場次（登記、排賽草稿）對應到哪一場對戰。
+ALTER TABLE race_events ADD COLUMN IF NOT EXISTS match_id BIGINT REFERENCES league_matches(id) ON DELETE SET NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS race_events_match_team_idx ON race_events (match_id, team_id);
+
+-- 各隊送到系統的排賽。event_lineups 是隊內草稿，這裡是送出後的正式紀錄。
+CREATE TABLE IF NOT EXISTS match_lineups (
+  match_id      BIGINT NOT NULL REFERENCES league_matches(id) ON DELETE CASCADE,
+  team_id       BIGINT NOT NULL REFERENCES teams(id),
+  submitted_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (match_id, team_id)
+);
+-- player_label 只在成員已被刪除時使用，平常一律讀成員目前的名稱。
+CREATE TABLE IF NOT EXISTS match_lineup_players (
+  match_id      BIGINT NOT NULL,
+  team_id       BIGINT NOT NULL,
+  item_id       BIGINT NOT NULL REFERENCES league_items(id) ON DELETE CASCADE,
+  slot          SMALLINT NOT NULL CHECK (slot BETWEEN 1 AND 8),
+  player_id     BIGINT REFERENCES players(id) ON DELETE SET NULL,
+  player_label  TEXT NOT NULL,
+  PRIMARY KEY (match_id, team_id, item_id, slot),
+  FOREIGN KEY (match_id, team_id) REFERENCES match_lineups(match_id, team_id) ON DELETE CASCADE
+);
+
+-- 單局勝敗：一個比賽項目一局。
+CREATE TABLE IF NOT EXISTS match_games (
+  match_id        BIGINT NOT NULL REFERENCES league_matches(id) ON DELETE CASCADE,
+  item_id         BIGINT NOT NULL REFERENCES league_items(id) ON DELETE CASCADE,
+  winner_team_id  BIGINT NOT NULL REFERENCES teams(id),
+  recorded_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (match_id, item_id)
+);
+
+-- Award 項目。
+CREATE TABLE IF NOT EXISTS award_types (
+  code         TEXT PRIMARY KEY,
+  needs_value  BOOLEAN NOT NULL DEFAULT FALSE,
+  position     INT NOT NULL
+);
+INSERT INTO award_types (code, needs_value, position) VALUES
+  ('LT', FALSE, 1), ('HAT', FALSE, 2), ('HT', FALSE, 3), ('LT OFF', FALSE, 4), ('HT OFF', FALSE, 5),
+  ('MARK', TRUE, 6), ('BED', FALSE, 7), ('WH', FALSE, 8), ('3 IN BLACK', FALSE, 9), ('TON80 OFF', FALSE, 10)
+ON CONFLICT (code) DO NOTHING;
+
+-- 單局中個人的 Award，同一人同一局可以有多筆。
+CREATE TABLE IF NOT EXISTS match_awards (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  match_id      BIGINT NOT NULL REFERENCES league_matches(id) ON DELETE CASCADE,
+  team_id       BIGINT NOT NULL REFERENCES teams(id),
+  item_id       BIGINT NOT NULL REFERENCES league_items(id) ON DELETE CASCADE,
+  player_id     BIGINT REFERENCES players(id) ON DELETE SET NULL,
+  player_label  TEXT NOT NULL,
+  award_code    TEXT NOT NULL REFERENCES award_types(code),
+  mark_value    SMALLINT CHECK (mark_value BETWEEN 5 AND 9),
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CHECK ((award_code = 'MARK') = (mark_value IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS match_awards_match_idx ON match_awards (match_id, item_id);
+CREATE INDEX IF NOT EXISTS match_awards_player_idx ON match_awards (player_id);
+
+-- 雙方隊長對戰績的確認。戰績有變更時會清掉，要重新確認。
+CREATE TABLE IF NOT EXISTS match_confirmations (
+  match_id      BIGINT NOT NULL REFERENCES league_matches(id) ON DELETE CASCADE,
+  team_id       BIGINT NOT NULL REFERENCES teams(id),
+  confirmed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (match_id, team_id)
+);
+
+-- 開賽後賽程固定：輪次日期、主客隊、sid 不能修改；已列入歷史的對戰不能再改。
+CREATE OR REPLACE FUNCTION league_schedule_locked() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_TABLE_NAME = 'league_rounds' THEN
+    RAISE EXCEPTION '賽程已固定，不能修改';
+  ELSIF OLD.status = 'confirmed' THEN
+    RAISE EXCEPTION '這場對戰已列入歷史賽事，不能修改';
+  ELSIF (NEW.round_id, NEW.home_team_id, NEW.away_team_id, NEW.sid) IS DISTINCT FROM (OLD.round_id, OLD.home_team_id, OLD.away_team_id, OLD.sid) THEN
+    RAISE EXCEPTION '賽程已固定，不能修改';
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS league_rounds_locked ON league_rounds;
+CREATE TRIGGER league_rounds_locked BEFORE UPDATE ON league_rounds FOR EACH ROW EXECUTE FUNCTION league_schedule_locked();
+DROP TRIGGER IF EXISTS league_matches_locked ON league_matches;
+CREATE TRIGGER league_matches_locked BEFORE UPDATE ON league_matches FOR EACH ROW EXECUTE FUNCTION league_schedule_locked();
+
+-- 歷史賽事的排賽、勝敗、Award、確認都不能再變動（唯一例外：成員被刪除時 player_id 改為 NULL，名稱留在 player_label）。
+CREATE OR REPLACE FUNCTION match_history_locked() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE mid BIGINT;
+BEGIN
+  IF TG_OP = 'UPDATE' AND to_jsonb(NEW) - 'player_id' = to_jsonb(OLD) - 'player_id' AND to_jsonb(NEW)->>'player_id' IS NULL THEN
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'DELETE' THEN mid := OLD.match_id; ELSE mid := NEW.match_id; END IF;
+  IF EXISTS (SELECT 1 FROM league_matches WHERE id = mid AND status = 'confirmed') THEN
+    RAISE EXCEPTION '這場對戰已列入歷史賽事，不能修改';
+  END IF;
+  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$;
+DO $$
+DECLARE tbl TEXT;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY['match_lineups', 'match_lineup_players', 'match_games', 'match_awards', 'match_confirmations'] LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS match_history_locked ON %I', tbl);
+    EXECUTE format('CREATE TRIGGER match_history_locked BEFORE INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION match_history_locked()', tbl);
+  END LOOP;
+END $$;
