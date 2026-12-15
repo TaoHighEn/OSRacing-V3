@@ -1,5 +1,6 @@
 import { badRequest, botApiError, lineUserIdFrom, readJson } from "@/lib/api/bot-auth";
 import { formatInstant } from "@/lib/dates";
+import { LINEUP_LOCKED_TEXT } from "@/lib/entries";
 import { expiredText, respondToEvent } from "@/lib/rsvp";
 import { rosterUrl } from "@/lib/urls";
 
@@ -41,6 +42,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         },
         { status: 410 },
       );
+    case "locked":
+      return Response.json({ error: "locked", message: LINEUP_LOCKED_TEXT }, { status: 409 });
     case "not_member":
       return Response.json({ error: "not_member", message: "不是這個聯賽的成員" }, { status: 403 });
     case "not_registered":

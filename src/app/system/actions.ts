@@ -19,6 +19,8 @@ import { ensureDailyClock } from "@/lib/clock";
 import { formatDate } from "@/lib/dates";
 import { finishLeague, parseStart, startLeague, type StartResult } from "@/lib/league-lifecycle";
 import { queueLeagueRatings } from "@/lib/ratings/queue";
+import { createGameType, deleteGameType, moveGameType, parseGameType, setGameTypeActive, updateGameType } from "@/lib/game-types";
+import { parseHandicapSettings, saveLeagueHandicap } from "@/lib/handicap/store";
 import { returnLineup } from "@/lib/match-day";
 import { describeTeamPush, notifyMatch } from "@/lib/match-notify";
 import { getMatch, getMatchDetail } from "@/lib/matches";
@@ -268,8 +270,8 @@ export async function addItemSystemAction(leagueId: string, formData: FormData) 
   if (!(await getLeague(leagueId))) back("/system/leagues", "error", "找不到聯賽");
   const item = parseItem(formData);
   if ("error" in item) back(path, "error", item.error);
-  await itemChange(path, () => addItem(leagueId, item));
-  back(path, "ok", `已新增項目「${item.name}」`);
+  const name = await itemChange(path, () => addItem(leagueId, item));
+  back(path, "ok", `已新增項目「${name}」`);
 }
 
 export async function updateItemSystemAction(leagueId: string, itemId: string, formData: FormData) {
@@ -277,8 +279,9 @@ export async function updateItemSystemAction(leagueId: string, itemId: string, f
   const path = leaguePath(leagueId);
   const item = parseItem(formData);
   if ("error" in item) back(path, "error", item.error);
-  if (!(await itemChange(path, () => updateItem(leagueId, itemId, item)))) back(path, "error", "找不到項目");
-  back(path, "ok", `已更新項目「${item.name}」`);
+  const name = await itemChange(path, () => updateItem(leagueId, itemId, item));
+  if (!name) back(path, "error", "找不到項目");
+  back(path, "ok", `已更新項目「${name}」`);
 }
 
 export async function moveItemSystemAction(leagueId: string, itemId: string, direction: -1 | 1) {
@@ -349,4 +352,58 @@ export async function resendMatchNoticeAction(matchId: string) {
       ? await notifyMatch(matchId, "lineups")
       : await notifyMatch(matchId, "result", [match.home_team_id, match.away_team_id].filter((id) => !confirmed_teams.includes(id)));
   back(matchPath(matchId), "ok", describeTeamPush(pushes));
+}
+
+// ---- 比賽項目清單 ----
+
+const GAMES = "/system/games";
+
+export async function createGameTypeAction(formData: FormData) {
+  await requireSystemAdmin();
+  const input = parseGameType(formData);
+  if ("error" in input) back(GAMES, "error", input.error);
+  const error = await createGameType(input);
+  if (error) back(GAMES, "error", error);
+  back(GAMES, "ok", `已新增比賽項目「${input.name}」`);
+}
+
+export async function updateGameTypeAction(id: string, formData: FormData) {
+  await requireSystemAdmin();
+  const input = parseGameType(formData);
+  if ("error" in input) back(GAMES, "error", input.error);
+  const error = await updateGameType(id, input);
+  if (error) back(GAMES, "error", error);
+  back(GAMES, "ok", `已更新「${input.name}」，使用這個項目的聯賽一併更新名稱`);
+}
+
+export async function toggleGameTypeAction(id: string, active: boolean) {
+  await requireSystemAdmin();
+  await setGameTypeActive(id, active);
+  back(GAMES, "ok", active ? "已啟用" : "已停用，新增聯賽項目時不會出現在選單；已使用的聯賽不受影響");
+}
+
+export async function moveGameTypeAction(id: string, direction: -1 | 1) {
+  await requireSystemAdmin();
+  await moveGameType(id, direction);
+  revalidatePath(GAMES);
+  redirect(GAMES);
+}
+
+export async function deleteGameTypeAction(id: string) {
+  await requireSystemAdmin();
+  const error = await deleteGameType(id);
+  if (error) back(GAMES, "error", error);
+  back(GAMES, "ok", "比賽項目已刪除");
+}
+
+// ---- 聯賽讓分設定 ----
+
+export async function saveHandicapAction(leagueId: string, formData: FormData) {
+  await requireSystemAdmin();
+  const path = leaguePath(leagueId);
+  if (!(await getLeague(leagueId))) back("/system/leagues", "error", "找不到聯賽");
+  const settings = parseHandicapSettings(formData);
+  if ("error" in settings) back(path, "error", settings.error);
+  const recomputed = await saveLeagueHandicap(leagueId, settings);
+  back(path, "ok", `讓分設定已儲存${recomputed > 0 ? `，比賽中的 ${recomputed} 場已重新計算` : ""}。之後兩隊交換排賽時會依這個設定寫入起始分數`);
 }

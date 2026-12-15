@@ -4,6 +4,8 @@ import { Icon } from "@/components/icons";
 import { LeagueStatusBadge, MatchTable } from "@/components/match";
 import { formatWeekdays, taipeiNow } from "@/lib/dates";
 import { listStartCandidates } from "@/lib/league-lifecycle";
+import { HANDICAP_TYPE_LABEL, listGameTypes, type GameType } from "@/lib/game-types";
+import { getLeagueHandicap } from "@/lib/handicap/store";
 import { getLeague, listItems } from "@/lib/leagues";
 import { formatLabel, listLeagueMatches } from "@/lib/matches";
 import { SCHEDULERS } from "@/lib/schedule";
@@ -15,6 +17,7 @@ import {
   deleteItemSystemAction as deleteItemAction,
   deleteLeagueSystemAction as deleteLeagueAction,
   finishLeagueAction,
+  saveHandicapAction,
   startLeagueAction,
   moveItemSystemAction as moveItemAction,
   updateItemSystemAction as updateItemAction,
@@ -22,6 +25,19 @@ import {
 } from "../../../actions";
 
 export const dynamic = "force-dynamic";
+
+/** 比賽項目選單：啟用中的項目，加上目前已選但已停用的那一個。 */
+function GameTypeSelect({ games, value }: { games: GameType[]; value?: string | null }) {
+  const options = games.filter((g) => g.active || g.id === value);
+  return (
+    <select name="game_type_id" required defaultValue={value ?? ""} className="grow" aria-label="比賽項目">
+      <option value="" disabled>請選擇比賽項目</option>
+      {options.map((g) => (
+        <option key={g.id} value={g.id}>{g.name}（{HANDICAP_TYPE_LABEL[g.handicap_type]}）{g.active ? "" : "・已停用"}</option>
+      ))}
+    </select>
+  );
+}
 
 export default async function SystemLeaguePage({
   params,
@@ -36,7 +52,10 @@ export default async function SystemLeaguePage({
   if (!league) notFound();
   const flash = await searchParams;
 
-  const [items, teams, matches] = await Promise.all([listItems(id), listStartCandidates(id), listLeagueMatches(id)]);
+  const [items, teams, matches, games, handicap] = await Promise.all([
+    listItems(id), listStartCandidates(id), listLeagueMatches(id), listGameTypes(), getLeagueHandicap(id),
+  ]);
+  const gameOf = (gameTypeId: string | null) => games.find((g) => g.id === gameTypeId);
   const pending = league.status === "pending";
   const playing = teams.filter((t) => t.active);
   const finished = matches.filter((m) => m.status === "confirmed").length;
@@ -145,12 +164,16 @@ export default async function SystemLeaguePage({
             ) : (
               <ul className="list compact">
                 {items.map((item, i) => !pending ? (
-                  <li key={item.id} className="row between"><span>{i + 1}. {item.name}</span><span className="faint">{item.slots} 人</span></li>
+                  <li key={item.id} className="row between">
+                    <span>{i + 1}. {item.name} {!item.game_type_id && <span className="badge pending">未對應比賽項目，不讓分</span>}</span>
+                    <span className="faint">{item.slots} 人・{gameOf(item.game_type_id) ? HANDICAP_TYPE_LABEL[gameOf(item.game_type_id)!.handicap_type] : "—"}</span>
+                  </li>
                 ) : (
                   <li key={item.id} className="row between nowrap">
                     <form action={updateItemAction.bind(null, id, item.id)} className="row grow nowrap">
                       <span className="faint" style={{ width: 22 }}>{i + 1}.</span>
-                      <input type="text" name="item_name" required maxLength={30} defaultValue={item.name} className="grow" />
+                      {!item.game_type_id && <span className="badge pending" title={`舊的項目名稱「${item.name}」，請選擇對應的比賽項目`}>{item.name}</span>}
+                      <GameTypeSelect games={games} value={item.game_type_id} />
                       <select name="slots" defaultValue={item.slots} aria-label="上場人數">
                         {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n} 人</option>)}
                       </select>
@@ -173,7 +196,7 @@ export default async function SystemLeaguePage({
             )}
             {pending && <div className="card-foot">
               <form action={addItemAction.bind(null, id)} className="row grow nowrap">
-                <input type="text" name="item_name" required maxLength={30} placeholder="項目名稱，例如：501 單打" className="grow" />
+                <GameTypeSelect games={games} />
                 <select name="slots" defaultValue={1} aria-label="上場人數">
                   {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n} 人</option>)}
                 </select>
@@ -181,6 +204,47 @@ export default async function SystemLeaguePage({
               </form>
             </div>}
           </section>
+
+          {handicap && (
+            <section className="card">
+              <div className="card-head">
+                <div>
+                  <h2>讓分設定</h2>
+                  <p>
+                    兩隊交換排賽時，依選手等級（鳳凰等級表的低標／均標／高標）算出每一局的起始分數，顯示在當天賽事雙方選手旁。
+                    同一局中標準值最高的選手不讓分，其他人依與最高者的差距受讓。修改後比賽中的場次會重新計算。
+                  </p>
+                </div>
+              </div>
+              <form action={saveHandicapAction.bind(null, id)}>
+                <div className="card-body">
+                  <label className="option">
+                    <input type="checkbox" name="hc_enabled" defaultChecked={handicap.enabled} />
+                    <span><b>啟用讓分</b><small>關閉時不計算、不顯示起始分數</small></span>
+                  </label>
+                  <fieldset>
+                    <legend>PPD 類（501、701、1101、Count Up）</legend>
+                    <div className="fields">
+                      <label className="field"><span>PPD 每差</span><input type="number" name="hc_ppd_step" required min={0.001} step={0.001} defaultValue={handicap.ppdStep} /></label>
+                      <label className="field"><span>讓幾分</span><input type="number" name="hc_ppd_points" required min={0} step={0.01} defaultValue={handicap.ppdPoints} />
+                        <small>可有小數，合計後不足 1 分捨去。扣分賽從起始分數扣（最低到項目的最低起始分數），加分賽加到起始分數（最多到項目的讓分上限）</small></label>
+                    </div>
+                  </fieldset>
+                  <fieldset>
+                    <legend>MPR 類（Cricket、Cricket Count Up、Half It）</legend>
+                    <div className="fields">
+                      <label className="field"><span>MPR 每差</span><input type="number" name="hc_mpr_step" required min={0.001} step={0.001} defaultValue={handicap.mprStep} /></label>
+                      <label className="field"><span>讓幾個 Mark</span><input type="number" name="hc_mpr_marks" required min={0} step={1} defaultValue={handicap.mprMarks} /></label>
+                      <label className="field"><span>最多讓幾個 Mark</span><input type="number" name="hc_mark_max" required min={0} step={1} defaultValue={handicap.markMax} />
+                        <small>超過的部分改為加分</small></label>
+                      <label className="field"><span>超過後每 Mark 加幾分</span><input type="number" name="hc_mark_points" required min={0} step={1} defaultValue={handicap.markPoints} /></label>
+                    </div>
+                  </fieldset>
+                </div>
+                <div className="card-foot"><button className="primary" type="submit">儲存讓分設定</button></div>
+              </form>
+            </section>
+          )}
 
           <section className="card">
             <div className="card-head">

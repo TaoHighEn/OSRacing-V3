@@ -545,3 +545,92 @@ CREATE TABLE IF NOT EXISTS player_ratings (
   checked_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   captain_notified_at  TIMESTAMPTZ                 -- 已通知隊長自行填寫（同一個姓名只通知一次）
 );
+
+-- 鳳凰等級表：各 Rating 等級對應的 PPD（01）與 MPR（Cricket）區間。
+-- 來源：鳳凰香港官網公告附表「ADA Rating Chart」（https://web02.phoenixdarts.com/hk/community/news_view?num=1822）。
+-- Lv.30 沒有上限（max 為 NULL）。
+CREATE TABLE IF NOT EXISTS rating_levels (
+  level    SMALLINT PRIMARY KEY CHECK (level BETWEEN 1 AND 30),
+  ppd_min  NUMERIC(5, 2) NOT NULL,
+  ppd_max  NUMERIC(5, 2),
+  mpr_min  NUMERIC(4, 2) NOT NULL,
+  mpr_max  NUMERIC(4, 2),
+  source   TEXT NOT NULL DEFAULT 'ADA Rating Chart（鳳凰香港官網）'
+);
+INSERT INTO rating_levels (level, ppd_min, ppd_max, mpr_min, mpr_max) VALUES
+  (30, 48.00, NULL, 6.00, NULL), (29, 46.60, 47.99, 5.74, 5.99), (28, 45.20, 46.59, 5.48, 5.73),
+  (27, 43.80, 45.19, 5.22, 5.47), (26, 42.40, 43.79, 4.96, 5.21), (25, 41.00, 42.39, 4.70, 4.95),
+  (24, 39.60, 40.99, 4.49, 4.69), (23, 38.20, 39.59, 4.28, 4.48), (22, 36.80, 38.19, 4.07, 4.27),
+  (21, 35.40, 36.79, 3.86, 4.06), (20, 34.05, 35.39, 3.71, 3.85), (19, 32.70, 34.04, 3.56, 3.70),
+  (18, 31.35, 32.69, 3.41, 3.55), (17, 30.00, 31.34, 3.26, 3.40), (16, 28.65, 29.99, 3.11, 3.25),
+  (15, 27.30, 28.64, 2.96, 3.10), (14, 25.95, 27.29, 2.81, 2.95), (13, 24.65, 25.94, 2.66, 2.80),
+  (12, 23.35, 24.64, 2.51, 2.65), (11, 22.05, 23.34, 2.36, 2.50), (10, 20.75, 22.04, 2.21, 2.35),
+  (9, 19.45, 20.74, 2.06, 2.20), (8, 18.15, 19.44, 1.91, 2.05), (7, 16.90, 18.14, 1.76, 1.90),
+  (6, 15.65, 16.89, 1.61, 1.75), (5, 14.40, 15.64, 1.46, 1.60), (4, 13.15, 14.39, 1.31, 1.45),
+  (3, 11.90, 13.14, 1.20, 1.30), (2, 10.65, 11.89, 1.10, 1.19), (1, 0.00, 10.64, 0.00, 1.09)
+ON CONFLICT (level) DO NOTHING;
+
+-- 比賽項目清單（系統管理員維護）。聯賽的比賽項目從這裡選。
+-- handicap_type：讓分依 PPD 或 MPR 計算，none 不讓分。
+-- scoring：countdown 扣分賽（01，讓分從起始分數扣）、countup 加分賽（讓分加到起始分數）、marks 以 Mark 讓分（Cricket 類）。
+-- min_score：扣分賽讓分後的最低起始分數（501 → 251、701 → 451、1101 → 801），空白表示不限。
+-- max_points：PPD 讓分上限（Count Up → 251 分），空白表示不限。
+CREATE TABLE IF NOT EXISTS game_types (
+  id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  name           TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 30),
+  handicap_type  TEXT NOT NULL DEFAULT 'none' CHECK (handicap_type IN ('ppd', 'mpr', 'none')),
+  scoring        TEXT NOT NULL DEFAULT 'countdown' CHECK (scoring IN ('countdown', 'countup', 'marks')),
+  base_score     INT NOT NULL DEFAULT 0 CHECK (base_score BETWEEN 0 AND 100000),
+  position       INT NOT NULL DEFAULT 0,
+  active         BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO game_types (name, handicap_type, scoring, base_score, position) VALUES
+  ('501', 'ppd', 'countdown', 501, 1), ('701', 'ppd', 'countdown', 701, 2), ('1101', 'ppd', 'countdown', 1101, 3),
+  ('Cricket', 'mpr', 'marks', 0, 4), ('Count Up', 'ppd', 'countup', 0, 5), ('Cricket Count Up', 'mpr', 'marks', 0, 6),
+  ('Half It', 'mpr', 'marks', 0, 7), ('Fun Game', 'none', 'countdown', 0, 8)
+ON CONFLICT (name) DO NOTHING;
+ALTER TABLE game_types ADD COLUMN IF NOT EXISTS min_score INT CHECK (min_score BETWEEN 0 AND 100000);
+UPDATE game_types SET min_score = v.min_score
+FROM (VALUES ('501', 251), ('701', 451), ('1101', 801)) AS v(name, min_score)
+WHERE game_types.name = v.name AND game_types.min_score IS NULL;
+ALTER TABLE game_types ADD COLUMN IF NOT EXISTS max_points INT CHECK (max_points BETWEEN 0 AND 100000);
+UPDATE game_types SET max_points = 251 WHERE name = 'Count Up' AND max_points IS NULL;
+
+-- 聯賽的比賽項目對應到哪個比賽項目清單。舊資料名稱完全相同的自動對應，其他留空，由系統管理員重新選。
+ALTER TABLE league_items ADD COLUMN IF NOT EXISTS game_type_id BIGINT REFERENCES game_types(id);
+UPDATE league_items i SET game_type_id = g.id FROM game_types g
+WHERE i.game_type_id IS NULL AND lower(i.name) = lower(g.name);
+
+-- 聯賽的讓分設定（系統管理員調整）。
+--   PPD：與對戰組合中最高者的標準 PPD 每差 hc_ppd_step，讓 hc_ppd_points 分（可有小數，合計後不足 1 分無條件捨去；
+--        扣分賽從起始分數扣、最低到項目的 min_score，加分賽加到起始分數）。
+--   MPR：每差 hc_mpr_step，讓 hc_mpr_marks 個 Mark；最多讓 hc_mark_max 個 Mark，超過的部分（第 hc_mark_max + 1 個起）每 Mark 改為加 hc_mark_points 分。
+ALTER TABLE leagues ADD COLUMN IF NOT EXISTS hc_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE leagues ADD COLUMN IF NOT EXISTS hc_ppd_step NUMERIC(6, 3) NOT NULL DEFAULT 0.01 CHECK (hc_ppd_step > 0);
+ALTER TABLE leagues ADD COLUMN IF NOT EXISTS hc_ppd_points NUMERIC(7, 2) NOT NULL DEFAULT 1.7 CHECK (hc_ppd_points >= 0);
+ALTER TABLE leagues ADD COLUMN IF NOT EXISTS hc_mpr_step NUMERIC(6, 3) NOT NULL DEFAULT 0.04 CHECK (hc_mpr_step > 0);
+ALTER TABLE leagues ADD COLUMN IF NOT EXISTS hc_mpr_marks INT NOT NULL DEFAULT 1 CHECK (hc_mpr_marks >= 0);
+ALTER TABLE leagues ADD COLUMN IF NOT EXISTS hc_mark_max INT NOT NULL DEFAULT 8 CHECK (hc_mark_max >= 0);
+ALTER TABLE leagues ADD COLUMN IF NOT EXISTS hc_mark_points INT NOT NULL DEFAULT 15 CHECK (hc_mark_points >= 0);
+
+-- 每場、每局、每位上場選手的讓分結果，在兩隊排賽交換時依當時的等級與讓分設定寫入。
+CREATE TABLE IF NOT EXISTS match_handicaps (
+  match_id       BIGINT NOT NULL,
+  team_id        BIGINT NOT NULL,
+  item_id        BIGINT NOT NULL,
+  slot           SMALLINT NOT NULL,
+  player_id      BIGINT REFERENCES players(id) ON DELETE SET NULL,
+  handicap_type  TEXT NOT NULL CHECK (handicap_type IN ('ppd', 'mpr')),
+  scoring        TEXT NOT NULL CHECK (scoring IN ('countdown', 'countup', 'marks')),
+  rating         NUMERIC(6, 2),          -- 計算時的等級（players.level 的數字）
+  standard       NUMERIC(6, 2),          -- 依等級表換算的標準 PPD／MPR
+  steps          INT,                    -- 與最高者相差幾個級距
+  start_score    INT,
+  marks          INT,
+  points         INT,                    -- 讓的分數（PPD）或 Mark 換算的分數（MPR）
+  note           TEXT NOT NULL DEFAULT '',
+  computed_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (match_id, team_id, item_id, slot),
+  FOREIGN KEY (match_id, team_id, item_id, slot) REFERENCES match_lineup_players(match_id, team_id, item_id, slot) ON DELETE CASCADE
+);

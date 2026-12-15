@@ -1,6 +1,7 @@
 import { autoBindFriend, recordFriend } from "../accounts";
 import { decideAndNotify } from "../application-flow";
 import { sql } from "../db";
+import { LINEUP_LOCKED_TEXT } from "../entries";
 import type { LineMessage } from "../line";
 import { fetchProfile } from "../line";
 import { getMember, listMembers } from "../members";
@@ -215,6 +216,8 @@ async function onPostback(ctx: Ctx, raw: string): Promise<LineMessage[]> {
           return [M.rsvpOk(result.event, result.status, result.counts)];
         case "expired":
           return [M.expired(result.event, result.status)];
+        case "locked":
+          return [M.text(LINEUP_LOCKED_TEXT)];
         case "not_member":
           return [M.notMember(result.event)];
         case "not_registered":

@@ -11,7 +11,7 @@ import { ensureTeamRichMenu } from "@/lib/richmenu";
 import { formatDate, validateSignupTimes } from "@/lib/dates";
 import { applyTimesToOpenEvents, joinLeague, leaveLeague, saveLineup, sendLineup } from "@/lib/leagues";
 import { sql } from "@/lib/db";
-import { recordEntry } from "@/lib/entries";
+import { LINEUP_LOCKED_TEXT, recordEntry } from "@/lib/entries";
 import { fetchBotInfo, isDryRun, pushMessages, setWebhook } from "@/lib/line";
 import { decideRequest } from "@/lib/memberships";
 import { submitLineup, type MatchChange } from "@/lib/match-day";
@@ -225,6 +225,7 @@ export async function adminRespond(eventId: string, formData: FormData) {
   if (!/^\d+$/.test(playerId) || (status !== "yes" && status !== "no")) back(path, "error", "資料不正確");
   const result = await recordEntry(team.id, eventId, playerId, status, "admin");
   if (result === "closed") back(path, "error", "這一場已截止，無法修改");
+  if (result === "locked") back(path, "error", LINEUP_LOCKED_TEXT);
   if (result === "not_member") back(path, "error", "這位成員已不在聯賽中");
   revalidatePath(path);
   redirect(path);

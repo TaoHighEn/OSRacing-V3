@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { formatDate } from "@/lib/dates";
 import { LEAGUE_STATUS, type LeagueStatus } from "@/lib/leagues";
-import { MATCH_STATUS, summarizeAwards, teamName, venueText, type Match, type MatchDetail, type MatchGame } from "@/lib/matches";
+import { MATCH_STATUS, playerWithHandicap, summarizeAwards, teamName, venueText, type Match, type MatchDetail, type MatchGame } from "@/lib/matches";
 
 export function LeagueStatusBadge({ status }: { status: LeagueStatus }) {
   const { label, tone } = LEAGUE_STATUS[status];
@@ -97,7 +97,7 @@ function GameSide({ match, game, teamId }: { match: Match; game: MatchGame; team
         <b>{teamName(match, teamId)}</b>
         {won && <span className="badge yes">勝</span>}
       </div>
-      <div>{players.map((p) => p.label).join("、") || <span className="faint">未排</span>}</div>
+      <div>{players.map(playerWithHandicap).join("、") || <span className="faint">未排</span>}</div>
       {awards.map((a) => (
         <div key={a.label} className="faint"><Icon name="target" size={13} /> {a.label}：{a.awards}</div>
       ))}

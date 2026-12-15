@@ -528,3 +528,16 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
   .table.stack-sm td[data-label=""]:empty { display: none; }
   .table.stack-sm tr.link-row:hover td { background: transparent; }
 }
+
+/* 比賽項目清單：一列一個項目，欄位有標籤，窄螢幕自動換行 */
+.game-item { display: flex; flex-direction: column; gap: 6px; }
+.game-grid { display: grid; grid-template-columns: 24px minmax(130px, 1.6fr) repeat(5, minmax(84px, 1fr)) auto; gap: 8px 10px; align-items: end; width: 100%; }
+.game-grid > label > span { display: block; font-size: 0.75rem; color: var(--faint); margin-bottom: 3px; }
+.game-grid > label > input, .game-grid > label > select { width: 100%; min-width: 0; }
+.game-no { padding-bottom: 10px; }
+.game-actions { justify-content: flex-end; gap: 4px; }
+@media (max-width: 1100px) {
+  .game-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .game-grid > .game-no { display: none; }
+  .game-grid > .game-name { grid-column: 1 / -1; }
+}

@@ -26,7 +26,9 @@ async function addLeague(teamId, name, weekdays, startTime, deadline, note, item
     INSERT INTO leagues (name, weekdays, start_time, note)
     VALUES (${name}, ${weekdays}, ${startTime}, ${note}) RETURNING id`;
   for (const [i, [itemName, slots]] of items.entries()) {
-    await sql`INSERT INTO league_items (league_id, name, slots, position) VALUES (${league.id}, ${itemName}, ${slots}, ${i + 1})`;
+    await sql`
+      INSERT INTO league_items (league_id, name, slots, position, game_type_id)
+      VALUES (${league.id}, ${itemName}, ${slots}, ${i + 1}, (SELECT id FROM game_types WHERE lower(name) = lower(${itemName})))`;
   }
   const [race] = await sql`
     INSERT INTO races (team_id, league_id, notify_time, signup_deadline)

@@ -40,6 +40,8 @@ const find = (userId: string, team: Team = T1) => m.players.findPlayerByLineUser
 const json = (x: unknown) => JSON.stringify(x);
 const taipeiToday = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
 const B2 = "Utest00000000000000000000000000000c"; // 第二隊的隊員
+/** 比賽項目清單的 id（schema 預先填入 501、701、1101、Cricket…）。 */
+const gt = async (name: string) => (await m.db.sql<{ id: string }[]>`SELECT id FROM game_types WHERE name = ${name}`)[0].id;
 
 /**
  * 正式流程的捷徑：在系統官方帳號註冊 → 申請 → 主隊核准 → 加主隊官方帳號好友（測試中 userId 相同，自動綁定）。
@@ -523,12 +525,12 @@ describe("共用聯賽、各隊登記時間、出賽安排", () => {
     const raceId = (await lg.joinLeague(T1.id, leagueId))!;
     const [race] = await m.db.sql<{ name: string; start_time: string }[]>`SELECT name, start_time FROM races WHERE id = ${raceId}`;
     expect(race).toEqual({ name: "官方盃", start_time: "20:00" });
-    const itemId = await lg.addItem(leagueId, { name: "501", slots: 1 }).then(async () => (await lg.listItems(leagueId))[0].id);
+    const itemId = await lg.addItem(leagueId, { gameTypeId: await gt("501"), slots: 1 }).then(async () => (await lg.listItems(leagueId))[0].id);
 
     await m.db.sql`UPDATE leagues SET status = 'active', format = 'single' WHERE id = ${leagueId}`;
     expect(await lg.joinLeague(T2.id, leagueId)).toBeNull();
     expect(await lg.leaveLeague(T1.id, raceId)).toBe(false);
-    await expect(lg.addItem(leagueId, { name: "701", slots: 1 })).rejects.toThrow("已開賽");
+    await expect(lg.addItem(leagueId, { gameTypeId: await gt("701"), slots: 1 })).rejects.toThrow("已開賽");
     await expect(lg.deleteItem(leagueId, itemId)).rejects.toThrow("已開賽");
 
     await m.db.sql`UPDATE leagues SET status = 'pending', format = NULL WHERE id = ${leagueId}`;
@@ -545,10 +547,10 @@ describe("共用聯賽、各隊登記時間、出賽安排", () => {
     const r1 = (await lg.joinLeague(T1.id, leagueId))!;
     const r2 = (await lg.joinLeague(T2.id, leagueId))!;
     expect(await lg.joinLeague(T2.id, leagueId)).toBe(r2); // 重複參加不會多一列
-    await lg.addItem(leagueId, { name: "501 單打", slots: 1 });
-    await lg.addItem(leagueId, { name: "Cricket 雙打", slots: 2 });
+    await lg.addItem(leagueId, { gameTypeId: await gt("501"), slots: 1 });
+    await lg.addItem(leagueId, { gameTypeId: await gt("Cricket"), slots: 2 });
     const items = await lg.listItems(leagueId);
-    expect(items.map((i) => i.name)).toEqual(["501 單打", "Cricket 雙打"]);
+    expect(items.map((i) => i.name)).toEqual(["501", "Cricket"]); // 名稱沿用比賽項目清單
 
     // 修改聯賽資訊 → 兩隊一起生效
     expect(await lg.updateLeague(leagueId, { name: "共用盃 2", weekdays: [weekday], startTime: "23:59", note: "台北" })).toBeNull();
@@ -595,7 +597,7 @@ describe("共用聯賽、各隊登記時間、出賽安排", () => {
     expect(pushed).toHaveLength(1);
     expect(pushed[0]).toMatchObject({ teamId: T1.id, userId: A });
     expect(json(pushed[0].messages)).toContain("出賽安排");
-    expect(json(pushed[0].messages)).toContain("你的項目：501 單打、Cricket 雙打");
+    expect(json(pushed[0].messages)).toContain("你的項目：501、Cricket");
 
   });
 });
@@ -723,8 +725,8 @@ describe("V4：隊長、開賽、排賽交換、當日賽事、歷史賽事", ()
     const start = () => v.life.startLeague(leagueId, { format: "double", startDate: taipeiToday(), skipDates: [] });
     const r1 = (await v.lg.joinLeague(C1.id, leagueId))!;
     await expect(start()).rejects.toThrow("比賽項目");
-    await v.lg.addItem(leagueId, { name: "501 單打", slots: 1 });
-    await v.lg.addItem(leagueId, { name: "雙打", slots: 2 });
+    await v.lg.addItem(leagueId, { gameTypeId: await gt("501"), slots: 1 });
+    await v.lg.addItem(leagueId, { gameTypeId: await gt("Cricket"), slots: 2 });
     items = await v.lg.listItems(leagueId);
     await expect(start()).rejects.toThrow("至少要有 2 隊");
     const r2 = (await v.lg.joinLeague(C2.id, leagueId))!;
@@ -789,6 +791,51 @@ describe("V4：隊長、開賽、排賽交換、當日賽事、歷史賽事", ()
     await v.day.returnLineup(match.id, C1.id);
     expect((await reload()).status).toBe("scheduled");
     expect((await v.day.submitLineup(C1.id, e1)).exchanged).toBe(true);
+    await reload();
+  });
+
+  it("雙方送出後當日名單固定；交換時依等級與讓分設定寫入起始分數，顯示在選手旁", async () => {
+    const entries = await import("./entries");
+    const hc = await import("./handicap/store");
+    const [e1] = await m.db.sql<{ id: string }[]>`SELECT id FROM race_events WHERE match_id = ${match.id} AND team_id = ${C1.id}`;
+    // 已交換：參加回覆不能再改（LINE、API、主控台都走 recordEntry）
+    expect(await entries.recordEntry(C1.id, e1.id, ids.m1, "no", "admin")).toBe("locked");
+    // 聯賽預設不讓分，交換時沒有寫入
+    expect(await m.db.sql`SELECT 1 FROM match_handicaps WHERE match_id = ${match.id}`).toHaveLength(0);
+
+    // 單打 501：甲隊長 vs 乙隊員；雙打 Cricket：甲隊長＋甲隊員 vs 乙隊長＋乙隊員
+    await m.db.sql`UPDATE players SET level = CASE id WHEN ${ids.cap1} THEN '16.64' WHEN ${ids.m1} THEN '12.2' WHEN ${ids.cap2} THEN '14.8' WHEN ${ids.m2} THEN '10.1' END
+      WHERE id IN (${ids.cap1}, ${ids.m1}, ${ids.cap2}, ${ids.m2})`;
+    const settings = { enabled: true, ppdStep: 0.01, ppdPoints: 1.7, mprStep: 0.04, mprMarks: 1, markMax: 8, markPoints: 15 };
+    expect(await hc.saveLeagueHandicap(leagueId, settings)).toBe(1); // 比賽中的這一場重新計算
+
+    const detail = await v.mt.getMatchDetail(await reload(), C1.id);
+    const shown = Object.fromEntries(detail.games.flatMap((g) => g.players.map((p) => [`${g.name}:${p.label}`, p.handicap])));
+    expect(shown).toEqual({
+      // 標準 PPD：16.64 → Lv.16 均標 29.32；10.1 → Lv.10 低標 20.75，差 8.57 → 857 × 1.7 = 1456 分，501 最低讓到 251
+      "501:甲隊長": "起始 501",
+      "501:乙隊員": "起始 251（受讓 250）",
+      // 標準 MPR：3.18、2.51、2.95、2.21 → 差 0、0.67、0.23、0.97 → 0、16、5、24 Mark
+      "Cricket:甲隊長": "不受讓",
+      "Cricket:甲隊員": "受讓 8 Mark + 120 分",
+      "Cricket:乙隊長": "受讓 5 Mark",
+      "Cricket:乙隊員": "受讓 8 Mark + 240 分",
+    });
+
+    // 等級缺一位：那一局無法計算，標示原因
+    await m.db.sql`UPDATE players SET level = '' WHERE id = ${ids.m2}`;
+    await hc.saveLeagueHandicap(leagueId, settings);
+    const again = await v.mt.getMatchDetail(await reload(), "all");
+    expect(again.games[0].players.map((p) => p.handicap)).toEqual(["有選手未填等級，無法計算", "未填等級"]);
+
+    // 退回排賽時清掉，重新交換時再寫入
+    await v.day.returnLineup(match.id, C2.id);
+    expect(await m.db.sql`SELECT 1 FROM match_handicaps WHERE match_id = ${match.id}`).toHaveLength(0);
+    const [e2] = await m.db.sql<{ id: string }[]>`SELECT id FROM race_events WHERE match_id = ${match.id} AND team_id = ${C2.id}`;
+    expect(await entries.recordEntry(C2.id, e2.id, ids.m2, "yes", "admin")).toBe("ok"); // 退回後可以改名單
+    await m.db.sql`UPDATE players SET level = '10.1' WHERE id = ${ids.m2}`;
+    expect((await v.day.submitLineup(C2.id, e2.id)).exchanged).toBe(true);
+    expect(await m.db.sql`SELECT 1 FROM match_handicaps WHERE match_id = ${match.id}`).toHaveLength(6);
     await reload();
   });
 
@@ -954,7 +1001,7 @@ describe("系統管理員管理隊伍：修改、變更密碼、刪除（停用�
     await acc.applyToTeam(account.id, team.id);
     expect(await officers.saveOfficers(team.id, { captainId: (await find(D1, team))!.id, viceId: "", ownerLineUserId: "" })).toBeNull();
     const leagueId = await lg.createLeague({ name: "停用聯賽", weekdays: [1], startTime: "20:00", note: "" });
-    await lg.addItem(leagueId, { name: "單人", slots: 1 });
+    await lg.addItem(leagueId, { gameTypeId: await gt("Fun Game"), slots: 1 });
     for (const t of [T1, T2, team]) await lg.joinLeague(t.id, leagueId);
     await m.db.sql`UPDATE races SET signup_deadline = '19:50' WHERE league_id = ${leagueId} AND team_id = ${team.id}`;
     expect(await auth.logIn("new_login", "password-x")).toBe("ok");

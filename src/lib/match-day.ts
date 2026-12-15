@@ -1,5 +1,6 @@
 import type { TransactionSql } from "postgres";
 import { sql } from "./db";
+import { writeMatchHandicaps } from "./handicap/store";
 import { getLineup, getLineupEvent } from "./leagues";
 import { AWARD_TIMES_MAX, type MatchStatus } from "./matches";
 
@@ -98,6 +99,8 @@ export async function submitLineup(teamId: string, eventId: string): Promise<Mat
     const [{ n }] = await tx<{ n: number }[]>`SELECT count(*)::int AS n FROM match_lineups WHERE match_id = ${match.id}`;
     if (n === 2) {
       await tx`UPDATE league_matches SET status = 'ready', lineups_exchanged_at = now() WHERE id = ${match.id}`;
+      // 兩隊上場選手確定了，依等級與聯賽讓分設定寫入每位選手的起始分數。
+      await writeMatchHandicaps(tx, match.id);
       change.exchanged = true;
     }
   });
@@ -112,6 +115,7 @@ export async function returnLineup(matchId: string, teamId: string): Promise<Mat
     if (played.length > 0) throw new Error("已經開始登記戰績，不能退回排賽");
     const removed = await tx`DELETE FROM match_lineups WHERE match_id = ${match.id} AND team_id = ${teamId} RETURNING team_id`;
     if (removed.length === 0) throw new Error("這一隊還沒有送出排賽");
+    await tx`DELETE FROM match_handicaps WHERE match_id = ${match.id}`;
     await tx`UPDATE league_matches SET status = 'scheduled', lineups_exchanged_at = NULL WHERE id = ${match.id}`;
   });
 }

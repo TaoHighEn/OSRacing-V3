@@ -1,5 +1,6 @@
 import { taipeiNow } from "./dates";
 import { sql } from "./db";
+import { describeHandicap } from "./handicap/calc";
 import { SCHEDULERS } from "./schedule";
 
 // 賽程與戰績的查詢。修改一律走 match-day.ts。主店地址都由主隊（teams）關聯查詢，不存在賽程裡。
@@ -108,7 +109,8 @@ export async function getMatchBySid(sid: string): Promise<Match | null> {
 
 // ---- 單場明細（排賽、勝敗、Award、確認） -----------------------------------------
 
-export type MatchPlayer = { team_id: string; item_id: string; slot: number; player_id: string | null; label: string };
+/** handicap：讓分（例如「起始 461（受讓 40）」），聯賽沒開讓分或項目不讓分時為 null。 */
+export type MatchPlayer = { team_id: string; item_id: string; slot: number; player_id: string | null; label: string; handicap: string | null };
 export type MatchAward = { id: string; team_id: string; item_id: string; player_id: string | null; label: string; award_code: string; mark_value: number | null; times: number };
 
 export type MatchGame = {
@@ -131,10 +133,16 @@ export async function getMatchDetail(match: Match, viewer: string | "all" | null
   const [items, players, winners, awards, confirmations] = await Promise.all([
     sql<{ item_id: string; name: string; slots: number }[]>`
       SELECT id AS item_id, name, slots FROM league_items WHERE league_id = ${match.league_id} ORDER BY position, id`,
-    sql<MatchPlayer[]>`
-      SELECT lp.team_id, lp.item_id, lp.slot, lp.player_id, COALESCE(player_label(p.name, p.nickname), lp.player_label) AS label
+    sql<(Omit<MatchPlayer, "handicap"> & { h: Parameters<typeof describeHandicap>[0] | null })[]>`
+      SELECT lp.team_id, lp.item_id, lp.slot, lp.player_id, COALESCE(player_label(p.name, p.nickname), lp.player_label) AS label,
+        CASE WHEN h.match_id IS NULL THEN NULL ELSE json_build_object(
+          'handicap_type', h.handicap_type, 'scoring', h.scoring, 'start_score', h.start_score, 'marks', h.marks,
+          'points', h.points, 'steps', h.steps, 'note', h.note) END AS h
       FROM match_lineup_players lp LEFT JOIN players p ON p.id = lp.player_id
-      WHERE lp.match_id = ${match.id} ORDER BY lp.item_id, lp.slot`,
+      LEFT JOIN match_handicaps h ON h.match_id = lp.match_id AND h.team_id = lp.team_id AND h.item_id = lp.item_id AND h.slot = lp.slot
+      WHERE lp.match_id = ${match.id} ORDER BY lp.item_id, lp.slot`.then((rows) =>
+      rows.map(({ h, ...p }): MatchPlayer => ({ ...p, handicap: h ? describeHandicap(h) : null })),
+    ),
     sql<{ item_id: string; winner_team_id: string }[]>`SELECT item_id, winner_team_id FROM match_games WHERE match_id = ${match.id}`,
     sql<MatchAward[]>`
       SELECT a.id, a.team_id, a.item_id, a.player_id, COALESCE(player_label(p.name, p.nickname), a.player_label) AS label, a.award_code, a.mark_value, a.times
@@ -152,6 +160,11 @@ export async function getMatchDetail(match: Match, viewer: string | "all" | null
     })),
     confirmed_teams: confirmations.map((c) => c.team_id),
   };
+}
+
+/** 選手名稱加上讓分，例如「王小明（起始 461（受讓 40））」。 */
+export function playerWithHandicap(p: Pick<MatchPlayer, "label" | "handicap">): string {
+  return p.handicap ? `${p.label}［${p.handicap}］` : p.label;
 }
 
 export function teamName(match: Match, teamId: string | null): string {

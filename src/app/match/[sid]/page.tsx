@@ -11,6 +11,7 @@ import {
   getMatchBySid,
   getMatchDetail,
   listAwardTypes,
+  playerWithHandicap,
   summarizeAwards,
   teamName,
   type AwardType,
@@ -75,7 +76,7 @@ function MyAwards({ match, game, teamId, types }: { match: Match; game: MatchGam
 function EditableGame({ match, game, index, teamId, types }: { match: Match; game: MatchGame; index: number; teamId: string; types: AwardType[] }) {
   const opponent = teamId === match.home_team_id ? match.away_team_id : match.home_team_id;
   const theirs = summarizeAwards(game.awards, opponent);
-  const names = (id: string) => game.players.filter((p) => p.team_id === id).map((p) => p.label).join("、") || "未排";
+  const names = (id: string) => game.players.filter((p) => p.team_id === id).map(playerWithHandicap).join("、") || "未排";
   return (
     <div className="public-card" id={`game-${game.item_id}`}>
       <div className="row between">

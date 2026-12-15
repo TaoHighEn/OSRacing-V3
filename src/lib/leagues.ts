@@ -33,7 +33,8 @@ export type League = {
   finished_at: Date | null;
 };
 
-export type LeagueItem = { id: string; league_id: string; name: string; slots: number; position: number };
+/** game_type_id：對應的比賽項目清單；舊資料沒對應到時為 null（不讓分）。 */
+export type LeagueItem = { id: string; league_id: string; name: string; slots: number; position: number; game_type_id: string | null };
 
 export type LeagueRow = League & { team_count: number; item_count: number; my_race_id: string | null };
 
@@ -58,7 +59,7 @@ export async function getLeague(id: string): Promise<League | null> {
 
 export async function listItems(leagueId: string): Promise<LeagueItem[]> {
   return sql<LeagueItem[]>`
-    SELECT id, league_id, name, slots, position FROM league_items
+    SELECT id, league_id, name, slots, position, game_type_id FROM league_items
     WHERE league_id = ${leagueId} ORDER BY position, id`;
 }
 
@@ -194,13 +195,22 @@ export async function applyTimesToOpenEvents(raceId: string, startTime: string, 
 
 // ---- 比賽項目 ----
 
-export function parseItem(formData: FormData): { name: string; slots: number } | { error: string } {
-  const name = String(formData.get("item_name") ?? "").trim();
+export type ItemInput = { gameTypeId: string; slots: number };
+
+/** 比賽項目從比賽項目清單選（game_type_id），名稱沿用清單的名稱。 */
+export function parseItem(formData: FormData): ItemInput | { error: string } {
+  const gameTypeId = String(formData.get("game_type_id") ?? "").trim();
   const slots = Number(formData.get("slots"));
-  if (!name) return { error: "請輸入項目名稱" };
-  if (name.length > 30) return { error: "項目名稱最多 30 字" };
+  if (!/^\d{1,18}$/.test(gameTypeId)) return { error: "請選擇比賽項目" };
   if (!Number.isInteger(slots) || slots < 1 || slots > 8) return { error: "上場人數需為 1～8 人" };
-  return { name, slots };
+  return { gameTypeId, slots };
+}
+
+/** 啟用中的比賽項目名稱；找不到或已停用時丟出說明。 */
+async function gameTypeName(gameTypeId: string, allowInactive: string | null = null): Promise<string> {
+  const [row] = await sql<{ name: string; active: boolean }[]>`SELECT name, active FROM game_types WHERE id = ${gameTypeId}`;
+  if (!row || (!row.active && gameTypeId !== allowInactive)) throw new Error("找不到這個比賽項目，或已停用");
+  return row.name;
 }
 
 /** 比賽項目（賽制）開賽後固定，避免影響已排的人員與戰績。 */
@@ -209,23 +219,29 @@ async function requirePending(leagueId: string): Promise<void> {
   if (rows.length === 0) throw new Error("聯賽已開賽，比賽項目不能再修改");
 }
 
-export async function addItem(leagueId: string, item: { name: string; slots: number }): Promise<void> {
+export async function addItem(leagueId: string, item: ItemInput): Promise<string> {
   await requirePending(leagueId);
+  const name = await gameTypeName(item.gameTypeId);
   await sql`
-    INSERT INTO league_items (league_id, name, slots, position)
-    VALUES (${leagueId}, ${item.name}, ${item.slots},
-            (SELECT COALESCE(max(position), 0) + 1 FROM league_items WHERE league_id = ${leagueId}))`;
+    INSERT INTO league_items (league_id, name, slots, position, game_type_id)
+    VALUES (${leagueId}, ${name}, ${item.slots},
+            (SELECT COALESCE(max(position), 0) + 1 FROM league_items WHERE league_id = ${leagueId}), ${item.gameTypeId})`;
+  return name;
 }
 
 /** 修改項目。人數減少時，超出的已排人員一併移除。 */
-export async function updateItem(leagueId: string, itemId: string, item: { name: string; slots: number }): Promise<boolean> {
+export async function updateItem(leagueId: string, itemId: string, item: ItemInput): Promise<string | null> {
   await requirePending(leagueId);
+  if (!/^\d{1,18}$/.test(itemId)) return null;
+  const [current] = await sql<{ game_type_id: string | null }[]>`SELECT game_type_id FROM league_items WHERE id = ${itemId} AND league_id = ${leagueId}`;
+  if (!current) return null;
+  const name = await gameTypeName(item.gameTypeId, current.game_type_id); // 已停用的項目可以保留原樣
   const rows = await sql`
-    UPDATE league_items SET name = ${item.name}, slots = ${item.slots}
+    UPDATE league_items SET name = ${name}, slots = ${item.slots}, game_type_id = ${item.gameTypeId}
     WHERE id = ${itemId} AND league_id = ${leagueId} RETURNING id`;
-  if (rows.length === 0) return false;
+  if (rows.length === 0) return null;
   await sql`DELETE FROM event_lineups WHERE item_id = ${itemId} AND slot > ${item.slots}`;
-  return true;
+  return name;
 }
 
 export async function moveItem(leagueId: string, itemId: string, direction: -1 | 1): Promise<void> {

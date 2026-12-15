@@ -23,6 +23,7 @@ export type Counts = { yes: number; no: number; pending: number };
 export type RsvpResult =
   | { kind: "ok"; event: EventSummary; status: EntryStatus; counts: Counts }
   | { kind: "expired"; event: EventSummary; status: EntryStatus }
+  | { kind: "locked"; event: EventSummary }
   | { kind: "not_member"; event: EventSummary }
   | { kind: "not_registered" }
   | { kind: "not_found" };
@@ -86,6 +87,7 @@ export async function respondToEvent(
 
   const result = await recordEntry(event.team_id, event.id, player.id, status, source, now);
   if (result === "closed") return { kind: "expired", event, status };
+  if (result === "locked") return { kind: "locked", event };
   if (result === "not_member") return { kind: "not_member", event };
   return { kind: "ok", event, status, counts: await countEntries(event.id, event.race_id) };
 }

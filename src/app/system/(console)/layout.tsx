@@ -17,6 +17,7 @@ export default async function SystemLayout({ children }: { children: ReactNode }
   const items: NavItem[] = [
     { href: "/system", label: "總覽", icon: "home", exact: true },
     { href: "/system/leagues", label: "聯賽", icon: "target" },
+    { href: "/system/games", label: "比賽項目", icon: "dart" },
     { href: "/system/matches", label: "賽事", icon: "calendar", count: review },
     { href: "/system/accounts", label: "玩家", icon: "users", count: n },
     { href: "/system/settings", label: "官方帳號設定", icon: "chat" },
