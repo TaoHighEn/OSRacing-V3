@@ -3,7 +3,7 @@ import type { Application, ApplicationStatus } from "../accounts";
 import { formatDate, formatInstant } from "../dates";
 import { playerLabel } from "../db";
 import type { LineMessage } from "../line";
-import { summarizeAwards, teamName, venueText, type Match, type MatchGame, type MatchDetail } from "../matches";
+import { legScore, summarizeAwards, teamName, venueText, type Match, type MatchGame, type MatchDetail } from "../matches";
 import { kit, text } from "./messages";
 
 const { C, flex, t, row, postbackButton, uriButton, header, bubble, pill, separator } = kit;
@@ -109,7 +109,10 @@ export function resultUploaded(match: Match, detail: MatchDetail, url: string, c
         ...detail.games.flatMap((game) => [
           separator(),
           t(game.name, { weight: "bold", margin: "md" }),
-          pill(`勝：${teamName(match, game.winner_team_id)}`, C.yes),
+          pill(`勝：${teamName(match, game.winner_team_id)}${legScore(match, game) ? `（${legScore(match, game)}）` : ""}`, C.yes),
+          ...(game.legs.length > 1
+            ? [t(game.legs.filter((l) => l.state === "done").map((l) => `${l.label} ${l.name}：${teamName(match, l.winner_team_id)}`).join("、"), { size: "xs", color: C.grey })]
+            : []),
           ...[match.home_team_id, match.away_team_id].flatMap((id) =>
             summarizeAwards(game.awards, id).map((a) => t(`${a.label}：${a.awards}`, { size: "xs", color: C.grey })),
           ),

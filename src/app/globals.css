@@ -541,3 +541,20 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
   .game-grid > .game-no { display: none; }
   .game-grid > .game-name { grid-column: 1 / -1; }
 }
+
+/* 聯賽的一局：局名、人數，加上最多 3 場（各場可勾雪分） */
+.item-row { display: flex; flex-direction: column; gap: 8px; }
+.item-fields { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 8px 10px; margin-bottom: 10px; }
+.item-fields > label > span { display: block; font-size: 0.75rem; color: var(--faint); margin-bottom: 3px; }
+.item-fields > label > input, .item-fields > label > select { width: 100%; min-width: 0; }
+.item-game { grid-column: 1 / -1; display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.item-game > select { width: 100%; min-width: 0; }
+.item-game .check { display: inline-flex; align-items: center; gap: 4px; font-size: 0.85rem; white-space: nowrap; }
+
+/* 當日賽事：一局多場 */
+.legs { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.leg { border-left: 3px solid var(--border); padding-left: 10px; }
+.leg-done { border-left-color: var(--yes); }
+.leg-skipped, .leg-waiting { opacity: 0.6; }
+.leg .winner { margin-top: 6px; }
+

@@ -5,8 +5,9 @@ import { LeagueStatusBadge, MatchTable } from "@/components/match";
 import { formatWeekdays, taipeiNow } from "@/lib/dates";
 import { listStartCandidates } from "@/lib/league-lifecycle";
 import { HANDICAP_TYPE_LABEL, listGameTypes, type GameType } from "@/lib/game-types";
+import { gameLabel, gameNoLabel, itemAutoName, MAX_ITEM_GAMES } from "@/lib/item-games";
 import { getLeagueHandicap } from "@/lib/handicap/store";
-import { getLeague, listItems } from "@/lib/leagues";
+import { getLeague, listItems, type LeagueItem } from "@/lib/leagues";
 import { formatLabel, listLeagueMatches } from "@/lib/matches";
 import { SCHEDULERS } from "@/lib/schedule";
 import { requireSystemAdmin } from "@/lib/system";
@@ -27,16 +28,54 @@ import {
 export const dynamic = "force-dynamic";
 
 /** 比賽項目選單：啟用中的項目，加上目前已選但已停用的那一個。 */
-function GameTypeSelect({ games, value }: { games: GameType[]; value?: string | null }) {
+function GameTypeSelect({ games, name, value, required, empty }: { games: GameType[]; name: string; value?: string | null; required?: boolean; empty: string }) {
   const options = games.filter((g) => g.active || g.id === value);
   return (
-    <select name="game_type_id" required defaultValue={value ?? ""} className="grow" aria-label="比賽項目">
-      <option value="" disabled>請選擇比賽項目</option>
+    <select name={name} required={required} defaultValue={value ?? ""} aria-label={empty}>
+      <option value="" disabled={required}>{empty}</option>
       {options.map((g) => (
         <option key={g.id} value={g.id}>{g.name}（{HANDICAP_TYPE_LABEL[g.handicap_type]}）{g.active ? "" : "・已停用"}</option>
       ))}
     </select>
   );
+}
+
+/** 一局的欄位：局名（可空白）、上場人數、第 1 場、第 2 場（可不比）、加賽（有第 2 場時必填），各場可勾選雪分。新增與修改共用。 */
+function ItemFields({ games, item }: { games: GameType[]; item?: LeagueItem }) {
+  const game = (n: number) => item?.games.find((g) => g.game_no === n);
+  const auto = item ? itemAutoName(item.games) : "";
+  return (
+    <div className="item-fields">
+      <label className="item-name"><span>局名</span>
+        <input type="text" name="name" maxLength={30} defaultValue={item && item.name !== auto ? item.name : ""} placeholder={auto || "空白時用場次名稱，例如 701＋Cricket"} />
+      </label>
+      <label><span>上場人數</span>
+        <select name="slots" defaultValue={item?.slots ?? 1}>
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n} 人</option>)}
+        </select>
+      </label>
+      {Array.from({ length: MAX_ITEM_GAMES }, (_, i) => i + 1).map((n) => (
+        <div key={n} className="item-game">
+          <span className="faint">{gameNoLabel(MAX_ITEM_GAMES, n)}</span>
+          <GameTypeSelect
+            games={games}
+            name={`game_type_id_${n}`}
+            value={game(n)?.game_type_id ?? (n === 1 ? item?.game_type_id : null)}
+            required={n === 1}
+            empty={n === 1 ? "請選擇比賽項目" : n === 2 ? "不比（一局只比 1 場）" : "1:1 時的加賽項目"}
+          />
+          <label className="check" title="雪分只適用 01 遊戲，限多人賽（2 人以上）"><input type="checkbox" name={`xuefen_${n}`} defaultChecked={game(n)?.xuefen} /> 雪分</label>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** 唯讀的場次摘要，例如「701（雪分）PPD／Cricket MPR／加賽 Cricket MPR」。 */
+function itemGamesText(item: LeagueItem, gameOf: (id: string | null) => GameType | undefined): string {
+  return item.games
+    .map((g) => `${g.game_no === 3 ? "加賽 " : ""}${gameLabel(g)} ${gameOf(g.game_type_id) ? HANDICAP_TYPE_LABEL[gameOf(g.game_type_id)!.handicap_type] : ""}`.trim())
+    .join("／");
 }
 
 export default async function SystemLeaguePage({
@@ -156,7 +195,7 @@ export default async function SystemLeaguePage({
             <div className="card-head">
               <div>
                 <h2>比賽項目（{items.length}）</h2>
-                <p>每場對戰依序比這些項目，每個項目是一局，各隊為每一局排定上場人員。</p>
+                <p>每場對戰依序比這些項目，每個項目是一局，各隊為每一局排定上場人員（同一局各場由同一批人上場）。一局可以比 1 場，或 2 場加 1:1 時的加賽（三戰兩勝）。雪分只適用 01 遊戲，而且限多人賽（上場 2 人以上）。</p>
               </div>
             </div>
             {items.length === 0 ? (
@@ -165,21 +204,20 @@ export default async function SystemLeaguePage({
               <ul className="list compact">
                 {items.map((item, i) => !pending ? (
                   <li key={item.id} className="row between">
-                    <span>{i + 1}. {item.name} {!item.game_type_id && <span className="badge pending">未對應比賽項目，不讓分</span>}</span>
-                    <span className="faint">{item.slots} 人・{gameOf(item.game_type_id) ? HANDICAP_TYPE_LABEL[gameOf(item.game_type_id)!.handicap_type] : "—"}</span>
+                    <span>{i + 1}. {item.name} {item.games.length === 0 && <span className="badge pending">未對應比賽項目，不讓分</span>}</span>
+                    <span className="faint">{item.slots} 人{item.games.length > 0 && `・${itemGamesText(item, gameOf)}`}</span>
                   </li>
                 ) : (
-                  <li key={item.id} className="row between nowrap">
-                    <form action={updateItemAction.bind(null, id, item.id)} className="row grow nowrap">
-                      <span className="faint" style={{ width: 22 }}>{i + 1}.</span>
-                      {!item.game_type_id && <span className="badge pending" title={`舊的項目名稱「${item.name}」，請選擇對應的比賽項目`}>{item.name}</span>}
-                      <GameTypeSelect games={games} value={item.game_type_id} />
-                      <select name="slots" defaultValue={item.slots} aria-label="上場人數">
-                        {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n} 人</option>)}
-                      </select>
+                  <li key={item.id} className="item-row">
+                    <div className="row between">
+                      <b>{i + 1}. {item.name}</b>
+                      {item.games.length === 0 && <span className="badge pending">未對應比賽項目，請選擇後儲存</span>}
+                    </div>
+                    <form action={updateItemAction.bind(null, id, item.id)}>
+                      <ItemFields games={games} item={item} />
                       <button type="submit" className="sm">儲存</button>
                     </form>
-                    <div className="row nowrap">
+                    <div className="row nowrap" style={{ justifyContent: "flex-end" }}>
                       <form action={moveItemAction.bind(null, id, item.id, -1)}>
                         <button type="submit" className="sm ghost" disabled={i === 0} aria-label="上移">↑</button>
                       </form>
@@ -195,11 +233,9 @@ export default async function SystemLeaguePage({
               </ul>
             )}
             {pending && <div className="card-foot">
-              <form action={addItemAction.bind(null, id)} className="row grow nowrap">
-                <GameTypeSelect games={games} />
-                <select name="slots" defaultValue={1} aria-label="上場人數">
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <option key={n} value={n}>{n} 人</option>)}
-                </select>
+              <form action={addItemAction.bind(null, id)} className="grow">
+                <div className="group-label" style={{ marginTop: 0 }}>新增一局</div>
+                <ItemFields games={games} />
                 <button className="primary" type="submit"><Icon name="plus" size={15} /> 新增項目</button>
               </form>
             </div>}

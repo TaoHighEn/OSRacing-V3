@@ -1,3 +1,4 @@
+import type { TransactionSql } from "postgres";
 import { lineupNotice } from "./bot/messages";
 import { closeEvent, scheduleClose } from "./close";
 import { eventDeadline, formatDate, TIME_PATTERN } from "./dates";
@@ -5,6 +6,7 @@ import { playerLabel, sql } from "./db";
 import { pushMessages } from "./line";
 import { eventMatchColumns, eventMatchJoins, type EventMatch, type MatchStatus } from "./matches";
 import type { LeagueFormat } from "./schedule";
+import { isZeroOne, itemAutoName, MAX_ITEM_GAMES, type ItemGame } from "./item-games";
 import { getLineChannel } from "./teams";
 
 /**
@@ -33,8 +35,11 @@ export type League = {
   finished_at: Date | null;
 };
 
-/** game_type_id：對應的比賽項目清單；舊資料沒對應到時為 null（不讓分）。 */
-export type LeagueItem = { id: string; league_id: string; name: string; slots: number; position: number; game_type_id: string | null };
+/**
+ * 聯賽的比賽項目（一局）。games：這一局的場次（1～3 場，見 item-games.ts）；
+ * game_type_id 與第 1 場相同，舊資料沒對應到比賽項目清單時為 null、games 為空（不讓分）。
+ */
+export type LeagueItem = { id: string; league_id: string; name: string; slots: number; position: number; game_type_id: string | null; games: ItemGame[] };
 
 export type LeagueRow = League & { team_count: number; item_count: number; my_race_id: string | null };
 
@@ -59,8 +64,13 @@ export async function getLeague(id: string): Promise<League | null> {
 
 export async function listItems(leagueId: string): Promise<LeagueItem[]> {
   return sql<LeagueItem[]>`
-    SELECT id, league_id, name, slots, position, game_type_id FROM league_items
-    WHERE league_id = ${leagueId} ORDER BY position, id`;
+    SELECT i.id, i.league_id, i.name, i.slots, i.position, i.game_type_id,
+      COALESCE((
+        SELECT json_agg(json_build_object('game_no', g.game_no, 'game_type_id', g.game_type_id::text, 'name', t.name, 'xuefen', g.xuefen) ORDER BY g.game_no)
+        FROM league_item_games g JOIN game_types t ON t.id = g.game_type_id WHERE g.item_id = i.id
+      ), '[]'::json) AS games
+    FROM league_items i
+    WHERE i.league_id = ${leagueId} ORDER BY i.position, i.id`;
 }
 
 export async function listLeagueTeams(leagueId: string): Promise<{ race_id: string; team_id: string; team_name: string; active: boolean }[]> {
@@ -195,22 +205,50 @@ export async function applyTimesToOpenEvents(raceId: string, startTime: string, 
 
 // ---- 比賽項目 ----
 
-export type ItemInput = { gameTypeId: string; slots: number };
+export type ItemGameInput = { gameTypeId: string; xuefen: boolean };
+/** name：自訂局名，空白時用場次名稱組成（例如「701＋Cricket」）。 */
+export type ItemInput = { name: string; slots: number; games: ItemGameInput[] };
 
-/** 比賽項目從比賽項目清單選（game_type_id），名稱沿用清單的名稱。 */
+/**
+ * 表單欄位：name（可空白）、slots、game_type_id_1～3、xuefen_1～3。
+ * 第 1 場必填；第 2 場有填時，第 3 場（1:1 時的加賽）也要填。
+ */
 export function parseItem(formData: FormData): ItemInput | { error: string } {
-  const gameTypeId = String(formData.get("game_type_id") ?? "").trim();
+  const get = (key: string) => String(formData.get(key) ?? "").trim();
+  const name = get("name");
   const slots = Number(formData.get("slots"));
-  if (!/^\d{1,18}$/.test(gameTypeId)) return { error: "請選擇比賽項目" };
+  const ids = Array.from({ length: MAX_ITEM_GAMES }, (_, i) => get(`game_type_id_${i + 1}`) || (i === 0 ? get("game_type_id") : ""));
+  if (!ids[0]) return { error: "請選擇第 1 場的比賽項目" };
+  if (ids.some((id) => id && !/^\d{1,18}$/.test(id))) return { error: "請選擇比賽項目" };
+  if (ids[2] && !ids[1]) return { error: "有加賽時要先設定第 2 場" };
+  if (ids[1] && !ids[2]) return { error: "有第 2 場時，請設定 1:1 時的加賽項目" };
+  if (name.length > 30) return { error: "局名最多 30 字" };
   if (!Number.isInteger(slots) || slots < 1 || slots > 8) return { error: "上場人數需為 1～8 人" };
-  return { gameTypeId, slots };
+  const games = ids.flatMap((id, i) => (id ? [{ gameTypeId: id, xuefen: formData.get(`xuefen_${i + 1}`) === "on" }] : []));
+  return { name, slots, games };
 }
 
-/** 啟用中的比賽項目名稱；找不到或已停用時丟出說明。 */
-async function gameTypeName(gameTypeId: string, allowInactive: string | null = null): Promise<string> {
-  const [row] = await sql<{ name: string; active: boolean }[]>`SELECT name, active FROM game_types WHERE id = ${gameTypeId}`;
-  if (!row || (!row.active && gameTypeId !== allowInactive)) throw new Error("找不到這個比賽項目，或已停用");
-  return row.name;
+/**
+ * 檢查各場的比賽項目（要啟用中；allowInactive 是這一局原本就用的項目，可以保留），
+ * 雪分只能用在 01 遊戲，而且限多人賽（上場 2 人以上）。回傳各場名稱與局名。
+ */
+async function resolveGames(item: ItemInput, allowInactive: string[] = []): Promise<{ name: string; games: { id: string; name: string; xuefen: boolean }[] }> {
+  if (item.games.length === 0 || item.games.length === 2 || item.games.length > MAX_ITEM_GAMES) throw new Error("一局為 1 場，或 2 場加 1 場加賽");
+  const rows = await sql<{ id: string; name: string; active: boolean; scoring: string; base_score: number }[]>`
+    SELECT id, name, active, scoring, base_score FROM game_types WHERE id IN ${sql(item.games.map((g) => g.gameTypeId))}`;
+  const games = item.games.map((g) => {
+    const row = rows.find((r) => r.id === g.gameTypeId);
+    if (!row || (!row.active && !allowInactive.includes(g.gameTypeId))) throw new Error("找不到這個比賽項目，或已停用");
+    if (g.xuefen && !isZeroOne(row)) throw new Error(`雪分只適用 01 遊戲，「${row.name}」不能勾選雪分`);
+    if (g.xuefen && item.slots < 2) throw new Error("雪分限多人賽，上場人數要 2 人以上");
+    return { id: row.id, name: row.name, xuefen: g.xuefen };
+  });
+  return { name: item.name || itemAutoName(games), games };
+}
+
+async function writeItemGames(tx: TransactionSql, itemId: string, games: { id: string; xuefen: boolean }[]): Promise<void> {
+  await tx`DELETE FROM league_item_games WHERE item_id = ${itemId}`;
+  await tx`INSERT INTO league_item_games ${tx(games.map((g, i) => ({ item_id: itemId, game_no: i + 1, game_type_id: g.id, xuefen: g.xuefen })))}`;
 }
 
 /** 比賽項目（賽制）開賽後固定，避免影響已排的人員與戰績。 */
@@ -219,29 +257,38 @@ async function requirePending(leagueId: string): Promise<void> {
   if (rows.length === 0) throw new Error("聯賽已開賽，比賽項目不能再修改");
 }
 
+/** 新增一局，回傳局名。 */
 export async function addItem(leagueId: string, item: ItemInput): Promise<string> {
   await requirePending(leagueId);
-  const name = await gameTypeName(item.gameTypeId);
-  await sql`
-    INSERT INTO league_items (league_id, name, slots, position, game_type_id)
-    VALUES (${leagueId}, ${name}, ${item.slots},
-            (SELECT COALESCE(max(position), 0) + 1 FROM league_items WHERE league_id = ${leagueId}), ${item.gameTypeId})`;
+  const { name, games } = await resolveGames(item);
+  await sql.begin(async (tx) => {
+    const [row] = await tx<{ id: string }[]>`
+      INSERT INTO league_items (league_id, name, slots, position, game_type_id)
+      VALUES (${leagueId}, ${name}, ${item.slots},
+              (SELECT COALESCE(max(position), 0) + 1 FROM league_items WHERE league_id = ${leagueId}), ${games[0].id})
+      RETURNING id`;
+    await writeItemGames(tx, row.id, games);
+  });
   return name;
 }
 
-/** 修改項目。人數減少時，超出的已排人員一併移除。 */
+/** 修改一局，回傳局名；找不到時回傳 null。人數減少時，超出的已排人員一併移除。 */
 export async function updateItem(leagueId: string, itemId: string, item: ItemInput): Promise<string | null> {
   await requirePending(leagueId);
   if (!/^\d{1,18}$/.test(itemId)) return null;
   const [current] = await sql<{ game_type_id: string | null }[]>`SELECT game_type_id FROM league_items WHERE id = ${itemId} AND league_id = ${leagueId}`;
   if (!current) return null;
-  const name = await gameTypeName(item.gameTypeId, current.game_type_id); // 已停用的項目可以保留原樣
-  const rows = await sql`
-    UPDATE league_items SET name = ${name}, slots = ${item.slots}, game_type_id = ${item.gameTypeId}
-    WHERE id = ${itemId} AND league_id = ${leagueId} RETURNING id`;
-  if (rows.length === 0) return null;
-  await sql`DELETE FROM event_lineups WHERE item_id = ${itemId} AND slot > ${item.slots}`;
-  return name;
+  const used = await sql<{ id: string }[]>`SELECT game_type_id::text AS id FROM league_item_games WHERE item_id = ${itemId}`;
+  const { name, games } = await resolveGames(item, [...used.map((u) => u.id), ...(current.game_type_id ? [current.game_type_id] : [])]);
+  return sql.begin(async (tx) => {
+    const rows = await tx`
+      UPDATE league_items SET name = ${name}, slots = ${item.slots}, game_type_id = ${games[0].id}
+      WHERE id = ${itemId} AND league_id = ${leagueId} RETURNING id`;
+    if (rows.length === 0) return null;
+    await writeItemGames(tx, itemId, games);
+    await tx`DELETE FROM event_lineups WHERE item_id = ${itemId} AND slot > ${item.slots}`;
+    return name;
+  });
 }
 
 export async function moveItem(leagueId: string, itemId: string, direction: -1 | 1): Promise<void> {

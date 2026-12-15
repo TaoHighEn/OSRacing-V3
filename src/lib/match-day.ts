@@ -3,6 +3,7 @@ import { sql } from "./db";
 import { writeMatchHandicaps } from "./handicap/store";
 import { getLineup, getLineupEvent } from "./leagues";
 import { AWARD_TIMES_MAX, type MatchStatus } from "./matches";
+import { gameStates, isTiebreak } from "./item-games";
 
 // 當日賽事的所有異動。每個操作都走 withMatch()：鎖住這場賽事、檢查身分與狀態，再執行。
 //
@@ -142,30 +143,50 @@ export async function submitResult(matchId: string, teamId: string, revision: nu
     if (match.revision !== revision) throw new Error("戰績剛剛有變更，請重新核對後再送出");
     const missing = await tx`
       SELECT 1 FROM league_items i WHERE i.league_id = ${match.league_id}
-        AND NOT EXISTS (SELECT 1 FROM match_games g WHERE g.match_id = ${match.id} AND g.item_id = i.id)`;
-    if (missing.length > 0) throw new Error(`還有 ${missing.length} 局沒有登記勝敗，不能送出`);
+        AND NOT EXISTS (SELECT 1 FROM match_item_winners w WHERE w.match_id = ${match.id} AND w.item_id = i.id)`;
+    if (missing.length > 0) throw new Error(`還有 ${missing.length} 局沒有登記完勝敗，不能送出`);
     await tx`UPDATE league_matches SET status = 'review', submitted_at = now() WHERE id = ${match.id}`;
     change.uploaded = true;
   });
 }
 
-/** 登記一局的勝隊；winnerId 為空字串表示清除。只有負責登記的那一隊可以操作。 */
-export async function recordGame(matchId: string, teamId: string, itemId: string, winnerId: string): Promise<MatchChange> {
+/**
+ * 登記一局中某一場的勝隊；winnerId 為空字串表示清除。只有負責登記的那一隊可以操作。
+ * 一局有 3 場時，第 3 場是 1:1 時的加賽：前兩場都登記且各贏一場才能登記，
+ * 前兩場改成同一隊贏（或清除）時，已登記的加賽一併清除。
+ */
+export async function recordGame(matchId: string, teamId: string, itemId: string, winnerId: string, gameNo = 1): Promise<MatchChange> {
   requireIds(itemId);
   return withMatch(matchId, teamId, ["ready", "review"], async (tx, match, change) => {
     if (match.scorer_team_id !== teamId) throw new Error("目前由對方隊長登記勝敗，需要的話請先按「改由本隊登記」");
     if (winnerId && winnerId !== match.home_team_id && winnerId !== match.away_team_id) throw new Error("勝隊不正確");
-    const [item] = await tx`SELECT 1 FROM league_items WHERE id = ${itemId} AND league_id = ${match.league_id}`;
+    const [item] = await tx<{ total: number }[]>`
+      SELECT GREATEST((SELECT count(*) FROM league_item_games g WHERE g.item_id = i.id), 1)::int AS total
+      FROM league_items i WHERE i.id = ${itemId} AND i.league_id = ${match.league_id}`;
     if (!item) throw new Error("找不到比賽項目");
-    const [current] = await tx<{ winner_team_id: string }[]>`
-      SELECT winner_team_id FROM match_games WHERE match_id = ${match.id} AND item_id = ${itemId}`;
-    if ((current?.winner_team_id ?? "") === winnerId) return; // 沒有變更就不影響確認
-    if (winnerId) {
-      await tx`
-        INSERT INTO match_games (match_id, item_id, winner_team_id) VALUES (${match.id}, ${itemId}, ${winnerId})
-        ON CONFLICT (match_id, item_id) DO UPDATE SET winner_team_id = EXCLUDED.winner_team_id, recorded_at = now()`;
-    } else {
-      await tx`DELETE FROM match_games WHERE match_id = ${match.id} AND item_id = ${itemId}`;
+    if (!Number.isInteger(gameNo) || gameNo < 1 || gameNo > item.total) throw new Error("找不到這一場");
+    const rows = await tx<{ game_no: number; winner_team_id: string }[]>`
+      SELECT game_no, winner_team_id FROM match_games WHERE match_id = ${match.id} AND item_id = ${itemId}`;
+    const before = Array.from({ length: item.total }, (_, i) => rows.find((r) => r.game_no === i + 1)?.winner_team_id ?? null);
+    const after = [...before];
+    after[gameNo - 1] = winnerId || null;
+    if (winnerId && isTiebreak(item.total, gameNo) && gameStates(item.total, before)[gameNo - 1] !== "open" && gameStates(item.total, before)[gameNo - 1] !== "done") {
+      throw new Error("前兩場各贏一場（1:1）時才需要加賽");
+    }
+    // 加賽不再需要時清掉
+    gameStates(item.total, after).forEach((state, i) => {
+      if (state === "waiting" || state === "skipped") after[i] = null;
+    });
+    if (after.every((w, i) => w === before[i])) return; // 沒有變更就不影響確認
+    for (const [i, w] of after.entries()) {
+      if (w === before[i]) continue;
+      if (w) {
+        await tx`
+          INSERT INTO match_games (match_id, item_id, game_no, winner_team_id) VALUES (${match.id}, ${itemId}, ${i + 1}, ${w})
+          ON CONFLICT (match_id, item_id, game_no) DO UPDATE SET winner_team_id = EXCLUDED.winner_team_id, recorded_at = now()`;
+      } else {
+        await tx`DELETE FROM match_games WHERE match_id = ${match.id} AND item_id = ${itemId} AND game_no = ${i + 1}`;
+      }
     }
     await afterRecordChange(tx, match, change, true);
   });

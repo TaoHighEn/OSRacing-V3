@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { formatDate } from "@/lib/dates";
 import { LEAGUE_STATUS, type LeagueStatus } from "@/lib/leagues";
-import { MATCH_STATUS, playerWithHandicap, summarizeAwards, teamName, venueText, type Match, type MatchDetail, type MatchGame } from "@/lib/matches";
+import { legPlayers, legScore, MATCH_STATUS, playerWithHandicap, summarizeAwards, teamName, venueText, type Match, type MatchDetail, type MatchGame } from "@/lib/matches";
 
 export function LeagueStatusBadge({ status }: { status: LeagueStatus }) {
   const { label, tone } = LEAGUE_STATUS[status];
@@ -113,8 +113,20 @@ export function MatchGames({ match, detail }: { match: Match; detail: MatchDetai
         <li key={game.item_id}>
           <div className="row between" style={{ marginBottom: 8 }}>
             <b>{i + 1}. {game.name}</b>
-            {game.winner_team_id ? <span className="faint">勝：{teamName(match, game.winner_team_id)}</span> : <span className="faint">未登記</span>}
+            {game.winner_team_id
+              ? <span className="faint">勝：{teamName(match, game.winner_team_id)}{legScore(match, game) && `（${legScore(match, game)}）`}</span>
+              : <span className="faint">未登記</span>}
           </div>
+          {game.legs.length > 1 && (
+            <div className="legs" style={{ marginBottom: 8 }}>
+              {game.legs.filter((l) => l.state !== "skipped").map((leg) => (
+                <div key={leg.game_no} className="faint">
+                  {leg.label} {leg.name}：{leg.winner_team_id ? `${teamName(match, leg.winner_team_id)} 勝` : leg.state === "waiting" ? "1:1 時加賽" : "未登記"}
+                  {leg.handicaps.length > 0 && `・${[match.home_team_id, match.away_team_id].map((id) => legPlayers(game, leg, id)).filter(Boolean).join(" vs ")}`}
+                </div>
+              ))}
+            </div>
+          )}
           <div className="game-sides">
             <GameSide match={match} game={game} teamId={match.home_team_id} />
             <GameSide match={match} game={game} teamId={match.away_team_id} />

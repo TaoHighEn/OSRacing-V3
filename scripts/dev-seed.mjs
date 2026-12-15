@@ -25,10 +25,16 @@ async function addLeague(teamId, name, weekdays, startTime, deadline, note, item
   const [league] = await sql`
     INSERT INTO leagues (name, weekdays, start_time, note)
     VALUES (${name}, ${weekdays}, ${startTime}, ${note}) RETURNING id`;
-  for (const [i, [itemName, slots]] of items.entries()) {
-    await sql`
+  // 每一局：[局名, 人數, 場次]；場次是 [比賽項目名稱, 雪分] 的清單，省略時用局名對應一場。
+  for (const [i, [itemName, slots, games = [[itemName, false]]]] of items.entries()) {
+    const ids = [];
+    for (const [gameName] of games) ids.push((await sql`SELECT id FROM game_types WHERE lower(name) = lower(${gameName})`)[0]?.id ?? null);
+    const [item] = await sql`
       INSERT INTO league_items (league_id, name, slots, position, game_type_id)
-      VALUES (${league.id}, ${itemName}, ${slots}, ${i + 1}, (SELECT id FROM game_types WHERE lower(name) = lower(${itemName})))`;
+      VALUES (${league.id}, ${itemName}, ${slots}, ${i + 1}, ${ids[0]}) RETURNING id`;
+    for (const [n, id] of ids.entries()) {
+      if (id) await sql`INSERT INTO league_item_games (item_id, game_no, game_type_id, xuefen) VALUES (${item.id}, ${n + 1}, ${id}, ${games[n][1] ?? false})`;
+    }
   }
   const [race] = await sql`
     INSERT INTO races (team_id, league_id, notify_time, signup_deadline)
@@ -38,7 +44,8 @@ async function addLeague(teamId, name, weekdays, startTime, deadline, note, item
 
 const races = [
   await addLeague(T1, '週四 501 聯賽', [todayIdx], '23:30', '23:00', '請提前 15 分鐘到場熱身，自備鏢',
-    [['501 單打', 1], ['Cricket 雙打', 2], ['701 四人賽', 4]]),
+    [['501 單打', 1, [['501']]], ['Cricket 雙打', 2, [['Cricket']]], ['701 四人賽', 4, [['701']]],
+      ['Match', 2, [['701', true], ['Cricket'], ['Cricket']]]]),
   await addLeague(T1, '週末團體賽', [6], '21:00', null, '4 人一隊，Cricket + 701', [['Cricket', 4], ['701', 4]]),
   await addLeague(T1, '新手練習賽', [2, (todayIdx + 2) % 7], '20:30', null, ''),
 ];

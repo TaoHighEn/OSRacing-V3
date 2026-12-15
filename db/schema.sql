@@ -602,6 +602,36 @@ ALTER TABLE league_items ADD COLUMN IF NOT EXISTS game_type_id BIGINT REFERENCES
 UPDATE league_items i SET game_type_id = g.id FROM game_types g
 WHERE i.game_type_id IS NULL AND lower(i.name) = lower(g.name);
 
+-- 一局包含的場次：1～3 場，依 game_no 順序比賽，先拿下過半場數的一方贏得這一局（三戰兩勝：
+-- 第 1、2 場是一般場次，1:1 時加賽第 3 場）。舊資料以 league_items.game_type_id 當第 1 場；
+-- league_items.game_type_id 一律與第 1 場相同。
+CREATE TABLE IF NOT EXISTS league_item_games (
+  item_id       BIGINT NOT NULL REFERENCES league_items(id) ON DELETE CASCADE,
+  game_no       SMALLINT NOT NULL CHECK (game_no BETWEEN 1 AND 3),
+  game_type_id  BIGINT NOT NULL REFERENCES game_types(id),
+  PRIMARY KEY (item_id, game_no)
+);
+-- 雪分：這一場加上雪分限制（只標示在項目名稱旁，不影響讓分計算）。
+ALTER TABLE league_item_games ADD COLUMN IF NOT EXISTS xuefen BOOLEAN NOT NULL DEFAULT FALSE;
+INSERT INTO league_item_games (item_id, game_no, game_type_id)
+SELECT i.id, 1, i.game_type_id FROM league_items i
+WHERE i.game_type_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM league_item_games g WHERE g.item_id = i.id);
+
+-- 勝敗改為每一場記一筆（game_no），一局的勝隊由 match_item_winners 計算。
+ALTER TABLE match_games ADD COLUMN IF NOT EXISTS game_no SMALLINT NOT NULL DEFAULT 1 CHECK (game_no BETWEEN 1 AND 3);
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'match_games_pkey' AND pg_get_constraintdef(oid) LIKE '%game_no%') THEN
+    ALTER TABLE match_games DROP CONSTRAINT IF EXISTS match_games_pkey;
+    ALTER TABLE match_games ADD CONSTRAINT match_games_pkey PRIMARY KEY (match_id, item_id, game_no);
+  END IF;
+END $$;
+CREATE OR REPLACE VIEW match_item_winners AS
+SELECT g.match_id, g.item_id, g.winner_team_id, count(*)::int AS wins
+FROM match_games g
+GROUP BY g.match_id, g.item_id, g.winner_team_id
+HAVING count(*) > GREATEST((SELECT count(*) FROM league_item_games x WHERE x.item_id = g.item_id), 1) / 2;
+
 -- 聯賽的讓分設定（系統管理員調整）。
 --   PPD：與對戰組合中最高者的標準 PPD 每差 hc_ppd_step，讓 hc_ppd_points 分（可有小數，合計後不足 1 分無條件捨去；
 --        扣分賽從起始分數扣、最低到項目的 min_score，加分賽加到起始分數）。
@@ -634,3 +664,12 @@ CREATE TABLE IF NOT EXISTS match_handicaps (
   PRIMARY KEY (match_id, team_id, item_id, slot),
   FOREIGN KEY (match_id, team_id, item_id, slot) REFERENCES match_lineup_players(match_id, team_id, item_id, slot) ON DELETE CASCADE
 );
+-- 一局有多場時，每一場各自計算讓分（例如 01 依 PPD、Cricket 依 MPR）。
+ALTER TABLE match_handicaps ADD COLUMN IF NOT EXISTS game_no SMALLINT NOT NULL DEFAULT 1 CHECK (game_no BETWEEN 1 AND 3);
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'match_handicaps_pkey' AND pg_get_constraintdef(oid) LIKE '%game_no%') THEN
+    ALTER TABLE match_handicaps DROP CONSTRAINT IF EXISTS match_handicaps_pkey;
+    ALTER TABLE match_handicaps ADD CONSTRAINT match_handicaps_pkey PRIMARY KEY (match_id, team_id, item_id, slot, game_no);
+  END IF;
+END $$;

@@ -92,6 +92,7 @@ export async function saveLeagueHandicap(leagueId: string, s: LeagueHandicap): P
 
 type LineupRow = {
   item_id: string;
+  game_no: number;
   team_id: string;
   slot: number;
   player_id: string | null;
@@ -104,7 +105,7 @@ type LineupRow = {
 };
 
 /**
- * 依目前的等級與聯賽讓分設定，重寫這場所有選手的讓分。在排賽交換的交易中呼叫。
+ * 依目前的等級與聯賽讓分設定，重寫這場所有選手每一局、每一場的讓分。在排賽交換的交易中呼叫。
  * 聯賽沒開讓分、或項目不讓分（沒對應比賽項目清單、或類型為不讓分）時不寫入。
  */
 export async function writeMatchHandicaps(tx: TransactionSql, matchId: string): Promise<void> {
@@ -116,17 +117,19 @@ export async function writeMatchHandicaps(tx: TransactionSql, matchId: string): 
   if (!settings?.enabled) return;
 
   const rows = await tx<LineupRow[]>`
-    SELECT lp.item_id, lp.team_id, lp.slot, lp.player_id, p.level, g.handicap_type, g.scoring, g.base_score, g.min_score, g.max_points
+    SELECT lp.item_id, COALESCE(ig.game_no, 1) AS game_no, lp.team_id, lp.slot, lp.player_id, p.level,
+      g.handicap_type, g.scoring, g.base_score, g.min_score, g.max_points
     FROM match_lineup_players lp
     JOIN league_items i ON i.id = lp.item_id
-    LEFT JOIN game_types g ON g.id = i.game_type_id
+    LEFT JOIN league_item_games ig ON ig.item_id = i.id
+    LEFT JOIN game_types g ON g.id = COALESCE(ig.game_type_id, i.game_type_id)
     LEFT JOIN players p ON p.id = lp.player_id
     WHERE lp.match_id = ${matchId}
-    ORDER BY lp.item_id, lp.team_id, lp.slot`;
+    ORDER BY lp.item_id, game_no, lp.team_id, lp.slot`;
   const levels = await listRatingLevels(tx);
 
   const byItem = new Map<string, LineupRow[]>();
-  for (const r of rows) byItem.set(r.item_id, [...(byItem.get(r.item_id) ?? []), r]);
+  for (const r of rows) byItem.set(`${r.item_id}:${r.game_no}`, [...(byItem.get(`${r.item_id}:${r.game_no}`) ?? []), r]);
 
   const out: Record<string, unknown>[] = [];
   for (const players of byItem.values()) {
@@ -142,7 +145,7 @@ export async function writeMatchHandicaps(tx: TransactionSql, matchId: string): 
     for (const r of players) {
       const h = result.find((x) => x.key === key(r))!;
       out.push({
-        match_id: matchId, team_id: r.team_id, item_id: r.item_id, slot: r.slot, player_id: r.player_id,
+        match_id: matchId, team_id: r.team_id, item_id: r.item_id, game_no: r.game_no, slot: r.slot, player_id: r.player_id,
         handicap_type: type, scoring, rating: h.rating, standard: h.standard, steps: h.steps,
         start_score: h.startScore, marks: h.marks, points: h.points, note: h.note,
       });
@@ -154,6 +157,7 @@ export async function writeMatchHandicaps(tx: TransactionSql, matchId: string): 
 export type StoredHandicap = {
   team_id: string;
   item_id: string;
+  game_no: number;
   slot: number;
   handicap_type: HandicapType;
   scoring: Scoring;
@@ -166,6 +170,6 @@ export type StoredHandicap = {
 
 export function listMatchHandicaps(matchId: string): Promise<StoredHandicap[]> {
   return sql<StoredHandicap[]>`
-    SELECT team_id, item_id, slot, handicap_type, scoring, start_score, marks, points, steps, note
+    SELECT team_id, item_id, game_no, slot, handicap_type, scoring, start_score, marks, points, steps, note
     FROM match_handicaps WHERE match_id = ${matchId}`;
 }

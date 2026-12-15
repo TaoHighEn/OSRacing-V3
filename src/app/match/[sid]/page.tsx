@@ -10,6 +10,8 @@ import {
   awardLabel,
   getMatchBySid,
   getMatchDetail,
+  legPlayers,
+  legScore,
   listAwardTypes,
   playerWithHandicap,
   summarizeAwards,
@@ -17,6 +19,7 @@ import {
   type AwardType,
   type Match,
   type MatchGame,
+  type MatchLeg,
 } from "@/lib/matches";
 import { addAwardAction, confirmMatchAction, recordGameAction, removeAwardAction, submitResultAction, takeScorerAction } from "./actions";
 import { AwardForm } from "./award-form";
@@ -25,24 +28,55 @@ import { SubmitResult } from "./submit-result";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "當日賽事・飛鏢聯賽" };
 
-/** 登記這一局的勝敗。只有負責登記的隊伍看得到按鈕。 */
-function WinnerForm({ match, game }: { match: Match; game: MatchGame }) {
+/** 登記一場的勝敗。只有負責登記的隊伍看得到按鈕。 */
+function WinnerForm({ match, game, leg }: { match: Match; game: MatchGame; leg: MatchLeg }) {
   return (
     <form action={recordGameAction.bind(null, match.sid, game.item_id)} className="winner">
+      <input type="hidden" name="game_no" value={leg.game_no} />
       {[match.home_team_id, match.away_team_id].map((id) => (
         <button
           key={id}
           type="submit"
           name="winner"
           value={id}
-          className={game.winner_team_id === id ? "success" : undefined}
-          aria-pressed={game.winner_team_id === id}
+          className={leg.winner_team_id === id ? "success" : undefined}
+          aria-pressed={leg.winner_team_id === id}
         >
-          {game.winner_team_id === id && <Icon name="check" size={15} />} {teamName(match, id)} 勝
+          {leg.winner_team_id === id && <Icon name="check" size={15} />} {teamName(match, id)} 勝
         </button>
       ))}
-      {game.winner_team_id && <button type="submit" name="winner" value="" className="sm ghost">清除</button>}
+      {leg.winner_team_id && <button type="submit" name="winner" value="" className="sm ghost">清除</button>}
     </form>
+  );
+}
+
+const LEG_STATE_TEXT: Record<MatchLeg["state"], string> = {
+  done: "",
+  open: "",
+  waiting: "前兩場 1:1 時才加賽",
+  skipped: "不用加賽",
+};
+
+/** 一局有多場時，每一場的選手讓分與勝敗。 */
+function Legs({ match, game, scorer }: { match: Match; game: MatchGame; scorer: boolean }) {
+  return (
+    <div className="legs">
+      {game.legs.map((leg) => (
+        <div key={leg.game_no} className={`leg leg-${leg.state}`}>
+          <div className="row between">
+            <b>{leg.label}：{leg.name}</b>
+            {leg.winner_team_id ? <span className="badge yes">勝：{teamName(match, leg.winner_team_id)}</span>
+              : LEG_STATE_TEXT[leg.state] ? <span className="faint">{LEG_STATE_TEXT[leg.state]}</span> : <span className="badge pending">未登記</span>}
+          </div>
+          {leg.handicaps.length > 0 && leg.state !== "skipped" && (
+            <div className="faint">
+              {[match.home_team_id, match.away_team_id].map((id) => legPlayers(game, leg, id)).filter(Boolean).join(" vs ")}
+            </div>
+          )}
+          {scorer && (leg.state === "open" || leg.state === "done") && <WinnerForm match={match} game={game} leg={leg} />}
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -77,17 +111,21 @@ function EditableGame({ match, game, index, teamId, types }: { match: Match; gam
   const opponent = teamId === match.home_team_id ? match.away_team_id : match.home_team_id;
   const theirs = summarizeAwards(game.awards, opponent);
   const names = (id: string) => game.players.filter((p) => p.team_id === id).map(playerWithHandicap).join("、") || "未排";
+  const multi = game.legs.length > 1;
+  const score = legScore(match, game);
   return (
     <div className="public-card" id={`game-${game.item_id}`}>
       <div className="row between">
         <h2>{index + 1}. {game.name}</h2>
-        {game.winner_team_id ? <span className="badge yes">勝：{teamName(match, game.winner_team_id)}</span> : <span className="badge pending">未登記</span>}
+        {game.winner_team_id ? <span className="badge yes">勝：{teamName(match, game.winner_team_id)}{score && `（${score}）`}</span>
+          : <span className="badge pending">{score && score !== "0：0" ? `進行中 ${score}` : "未登記"}</span>}
       </div>
       <div className="muted" style={{ margin: "6px 0 12px" }}>
         {match.home_name}：{names(match.home_team_id)}<br />
         {match.away_name}：{names(match.away_team_id)}
       </div>
-      {match.scorer_team_id === teamId && <WinnerForm match={match} game={game} />}
+      {multi ? <Legs match={match} game={game} scorer={match.scorer_team_id === teamId} />
+        : match.scorer_team_id === teamId && <WinnerForm match={match} game={game} leg={game.legs[0]} />}
       <div className="group-label">本隊 Award</div>
       <MyAwards match={match} game={game} teamId={teamId} types={types} />
       {theirs.length > 0 && (
@@ -111,7 +149,12 @@ function ResultSummary({ match, games }: { match: Match; games: MatchGame[] }) {
         );
         return (
           <div key={game.item_id} className="result-row">
-            <div className="row between"><b>{i + 1}. {game.name}</b><span className="badge yes">勝：{teamName(match, game.winner_team_id)}</span></div>
+            <div className="row between"><b>{i + 1}. {game.name}</b><span className="badge yes">勝：{teamName(match, game.winner_team_id)}{legScore(match, game) && `（${legScore(match, game)}）`}</span></div>
+            {game.legs.length > 1 && (
+              <div className="faint">
+                {game.legs.filter((l) => l.state === "done").map((l) => `${l.label} ${l.name}：${teamName(match, l.winner_team_id)}`).join("、")}
+              </div>
+            )}
             {awards.length === 0 ? <div className="faint">沒有 Award</div> : awards.map((a) => <div key={a.key} className="muted">{a.team} {a.label}：{a.awards}</div>)}
           </div>
         );

@@ -1,5 +1,6 @@
 import { sql } from "./db";
 import type { HandicapType, Scoring } from "./handicap/calc";
+import { itemAutoName } from "./item-games";
 
 /**
  * 比賽項目清單（系統管理員維護）。聯賽的比賽項目從這裡選，讓分依項目的類型計算：
@@ -32,7 +33,8 @@ export const SCORING_LABEL: Record<Scoring, string> = {
 export function listGameTypes(onlyActive = false): Promise<GameType[]> {
   return sql<GameType[]>`
     SELECT g.id, g.name, g.handicap_type, g.scoring, g.base_score, g.min_score, g.max_points, g.position, g.active,
-      (SELECT count(*)::int FROM league_items i WHERE i.game_type_id = g.id) AS used
+      (SELECT count(*)::int FROM league_items i
+       WHERE i.game_type_id = g.id OR EXISTS (SELECT 1 FROM league_item_games x WHERE x.item_id = i.id AND x.game_type_id = g.id)) AS used
     FROM game_types g
     WHERE ${onlyActive ? sql`g.active` : sql`TRUE`}
     ORDER BY g.position, g.id`;
@@ -77,16 +79,30 @@ export async function createGameType(input: GameTypeInput): Promise<string | nul
   }
 }
 
-/** 改名會同步更新各聯賽中使用這個項目的名稱。 */
+/** 改名會同步更新各聯賽中沒有自訂局名、使用這個項目的局名。 */
 export async function updateGameType(id: string, input: GameTypeInput): Promise<string | null> {
   if (!/^\d+$/.test(id)) return "找不到項目";
   try {
     return await sql.begin(async (tx) => {
+      const [old] = await tx<{ name: string }[]>`SELECT name FROM game_types WHERE id = ${id} FOR UPDATE`;
+      if (!old) return "找不到項目";
       const rows = await tx`
         UPDATE game_types SET name = ${input.name}, handicap_type = ${input.handicap_type}, scoring = ${input.scoring}, base_score = ${input.base_score}, min_score = ${input.min_score}, max_points = ${input.max_points}
         WHERE id = ${id} RETURNING id`;
       if (rows.length === 0) return "找不到項目";
-      await tx`UPDATE league_items SET name = ${input.name} WHERE game_type_id = ${id} AND name <> ${input.name}`;
+      if (old.name !== input.name) {
+        const items = await tx<{ id: string; name: string; games: { id: string; name: string; xuefen: boolean }[] }[]>`
+          SELECT i.id, i.name,
+            json_agg(json_build_object('id', g.game_type_id::text, 'name', t.name, 'xuefen', g.xuefen) ORDER BY g.game_no) AS games
+          FROM league_items i JOIN league_item_games g ON g.item_id = i.id JOIN game_types t ON t.id = g.game_type_id
+          WHERE i.id IN (SELECT item_id FROM league_item_games WHERE game_type_id = ${id})
+          GROUP BY i.id`;
+        for (const item of items) {
+          const before = itemAutoName(item.games.map((g) => (g.id === id ? { ...g, name: old.name } : g)));
+          const after = itemAutoName(item.games);
+          if (item.name === before && before !== after) await tx`UPDATE league_items SET name = ${after} WHERE id = ${item.id}`;
+        }
+      }
       return null;
     });
   } catch (err) {
@@ -114,7 +130,9 @@ export async function moveGameType(id: string, direction: -1 | 1): Promise<void>
 /** 只能刪除沒有被任何聯賽使用的項目。 */
 export async function deleteGameType(id: string): Promise<string | null> {
   if (!/^\d+$/.test(id)) return "找不到項目";
-  const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int AS n FROM league_items WHERE game_type_id = ${id}`;
+  const [{ n }] = await sql<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM league_items i
+    WHERE i.game_type_id = ${id} OR EXISTS (SELECT 1 FROM league_item_games x WHERE x.item_id = i.id AND x.game_type_id = ${id})`;
   if (n > 0) return `有 ${n} 個聯賽項目使用中，不能刪除，可以改為停用`;
   await sql`DELETE FROM game_types WHERE id = ${id}`;
   return null;

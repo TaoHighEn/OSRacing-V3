@@ -1,6 +1,7 @@
 import { taipeiNow } from "./dates";
 import { sql } from "./db";
 import { describeHandicap } from "./handicap/calc";
+import { gameLabel, gameNoLabel, gameStates, itemWinner, type GameState } from "./item-games";
 import { SCHEDULERS } from "./schedule";
 
 // 賽程與戰績的查詢。修改一律走 match-day.ts。主店地址都由主隊（teams）關聯查詢，不存在賽程裡。
@@ -49,8 +50,8 @@ function select(where: Fragment, order: Fragment, limit = 1000) {
       hm.venue_name, hm.venue_address,
       EXISTS (SELECT 1 FROM match_lineups ml WHERE ml.match_id = m.id AND ml.team_id = m.home_team_id) AS home_submitted,
       EXISTS (SELECT 1 FROM match_lineups ml WHERE ml.match_id = m.id AND ml.team_id = m.away_team_id) AS away_submitted,
-      (SELECT count(*)::int FROM match_games g WHERE g.match_id = m.id AND g.winner_team_id = m.home_team_id) AS home_wins,
-      (SELECT count(*)::int FROM match_games g WHERE g.match_id = m.id AND g.winner_team_id = m.away_team_id) AS away_wins,
+      (SELECT count(*)::int FROM match_item_winners w WHERE w.match_id = m.id AND w.winner_team_id = m.home_team_id) AS home_wins,
+      (SELECT count(*)::int FROM match_item_winners w WHERE w.match_id = m.id AND w.winner_team_id = m.away_team_id) AS away_wins,
       (SELECT count(*)::int FROM league_items i WHERE i.league_id = l.id) AS games_total,
       m.lineups_exchanged_at, m.submitted_at, m.confirmed_at
     FROM league_matches m
@@ -109,15 +110,27 @@ export async function getMatchBySid(sid: string): Promise<Match | null> {
 
 // ---- 單場明細（排賽、勝敗、Award、確認） -----------------------------------------
 
-/** handicap：讓分（例如「起始 461（受讓 40）」），聯賽沒開讓分或項目不讓分時為 null。 */
+/** handicap：一局只有一場時的讓分（例如「起始 461（受讓 40）」）；一局有多場時看各場的 handicaps。聯賽沒開讓分或項目不讓分時為 null。 */
 export type MatchPlayer = { team_id: string; item_id: string; slot: number; player_id: string | null; label: string; handicap: string | null };
 export type MatchAward = { id: string; team_id: string; item_id: string; player_id: string | null; label: string; award_code: string; mark_value: number | null; times: number };
 
+/** 一局中的一場。label：「第 1 場」「加賽」；name：「701（雪分）」；handicaps：這一場各選手的讓分。 */
+export type MatchLeg = {
+  game_no: number;
+  label: string;
+  name: string;
+  winner_team_id: string | null;
+  state: GameState;
+  handicaps: { team_id: string; slot: number; text: string }[];
+};
+
+/** 一局（聯賽的一個比賽項目）。winner_team_id：依各場勝敗算出的這一局勝隊。 */
 export type MatchGame = {
   item_id: string;
   name: string;
   slots: number;
   winner_team_id: string | null;
+  legs: MatchLeg[];
   players: MatchPlayer[];
   awards: MatchAward[];
 };
@@ -130,36 +143,78 @@ export type MatchDetail = { games: MatchGame[]; confirmed_teams: string[] };
  */
 export async function getMatchDetail(match: Match, viewer: string | "all" | null): Promise<MatchDetail> {
   const exchanged = match.lineups_exchanged_at !== null;
-  const [items, players, winners, awards, confirmations] = await Promise.all([
+  type HandicapRow = Parameters<typeof describeHandicap>[0] & { team_id: string; item_id: string; game_no: number; slot: number };
+  const [items, itemGames, players, results, handicaps, awards, confirmations] = await Promise.all([
     sql<{ item_id: string; name: string; slots: number }[]>`
       SELECT id AS item_id, name, slots FROM league_items WHERE league_id = ${match.league_id} ORDER BY position, id`,
-    sql<(Omit<MatchPlayer, "handicap"> & { h: Parameters<typeof describeHandicap>[0] | null })[]>`
-      SELECT lp.team_id, lp.item_id, lp.slot, lp.player_id, COALESCE(player_label(p.name, p.nickname), lp.player_label) AS label,
-        CASE WHEN h.match_id IS NULL THEN NULL ELSE json_build_object(
-          'handicap_type', h.handicap_type, 'scoring', h.scoring, 'start_score', h.start_score, 'marks', h.marks,
-          'points', h.points, 'steps', h.steps, 'note', h.note) END AS h
+    sql<{ item_id: string; game_no: number; name: string; xuefen: boolean }[]>`
+      SELECT g.item_id, g.game_no, t.name, g.xuefen
+      FROM league_item_games g JOIN league_items i ON i.id = g.item_id JOIN game_types t ON t.id = g.game_type_id
+      WHERE i.league_id = ${match.league_id} ORDER BY g.item_id, g.game_no`,
+    sql<Omit<MatchPlayer, "handicap">[]>`
+      SELECT lp.team_id, lp.item_id, lp.slot, lp.player_id, COALESCE(player_label(p.name, p.nickname), lp.player_label) AS label
       FROM match_lineup_players lp LEFT JOIN players p ON p.id = lp.player_id
-      LEFT JOIN match_handicaps h ON h.match_id = lp.match_id AND h.team_id = lp.team_id AND h.item_id = lp.item_id AND h.slot = lp.slot
-      WHERE lp.match_id = ${match.id} ORDER BY lp.item_id, lp.slot`.then((rows) =>
-      rows.map(({ h, ...p }): MatchPlayer => ({ ...p, handicap: h ? describeHandicap(h) : null })),
-    ),
-    sql<{ item_id: string; winner_team_id: string }[]>`SELECT item_id, winner_team_id FROM match_games WHERE match_id = ${match.id}`,
+      WHERE lp.match_id = ${match.id} ORDER BY lp.item_id, lp.slot`,
+    sql<{ item_id: string; game_no: number; winner_team_id: string }[]>`
+      SELECT item_id, game_no, winner_team_id FROM match_games WHERE match_id = ${match.id}`,
+    sql<HandicapRow[]>`
+      SELECT team_id, item_id, game_no, slot, handicap_type, scoring, start_score, marks, points, steps, note
+      FROM match_handicaps WHERE match_id = ${match.id}`,
     sql<MatchAward[]>`
       SELECT a.id, a.team_id, a.item_id, a.player_id, COALESCE(player_label(p.name, p.nickname), a.player_label) AS label, a.award_code, a.mark_value, a.times
       FROM match_awards a LEFT JOIN players p ON p.id = a.player_id
       WHERE a.match_id = ${match.id} ORDER BY a.id`,
     sql<{ team_id: string }[]>`SELECT team_id FROM match_confirmations WHERE match_id = ${match.id}`,
   ]);
-  const visible = players.filter((p) => exchanged || viewer === "all" || p.team_id === viewer);
+  const visible = (teamId: string) => exchanged || viewer === "all" || teamId === viewer;
   return {
-    games: items.map((item) => ({
-      ...item,
-      winner_team_id: winners.find((w) => w.item_id === item.item_id)?.winner_team_id ?? null,
-      players: visible.filter((p) => p.item_id === item.item_id),
-      awards: awards.filter((a) => a.item_id === item.item_id),
-    })),
+    games: items.map((item) => {
+      // 舊資料沒有場次設定：當成只有一場，名稱用局名。
+      const defs = itemGames.filter((g) => g.item_id === item.item_id);
+      const legDefs = defs.length > 0 ? defs.map((g) => ({ game_no: g.game_no, name: gameLabel(g) })) : [{ game_no: 1, name: item.name }];
+      const total = legDefs.length;
+      const winners = legDefs.map((l) => results.find((r) => r.item_id === item.item_id && r.game_no === l.game_no)?.winner_team_id ?? null);
+      const states = gameStates(total, winners);
+      const legs = legDefs.map((l, i): MatchLeg => ({
+        game_no: l.game_no,
+        label: gameNoLabel(total, l.game_no),
+        name: l.name,
+        winner_team_id: winners[i],
+        state: states[i],
+        handicaps: handicaps
+          .filter((h) => h.item_id === item.item_id && h.game_no === l.game_no && visible(h.team_id))
+          .map((h) => ({ team_id: h.team_id, slot: h.slot, text: describeHandicap(h) })),
+      }));
+      return {
+        ...item,
+        winner_team_id: itemWinner(total, winners),
+        legs,
+        players: players
+          .filter((p) => p.item_id === item.item_id && visible(p.team_id))
+          .map((p) => ({
+            ...p,
+            handicap: total === 1 ? (legs[0].handicaps.find((h) => h.team_id === p.team_id && h.slot === p.slot)?.text ?? null) : null,
+          })),
+        awards: awards.filter((a) => a.item_id === item.item_id),
+      };
+    }),
     confirmed_teams: confirmations.map((c) => c.team_id),
   };
+}
+
+/** 某一場某隊的選手與讓分，例如「王小明［起始 461（受讓 40）］、李大華［起始 501］」。 */
+export function legPlayers(game: MatchGame, leg: MatchLeg, teamId: string): string {
+  return game.players
+    .filter((p) => p.team_id === teamId)
+    .map((p) => playerWithHandicap({ label: p.label, handicap: leg.handicaps.find((h) => h.team_id === teamId && h.slot === p.slot)?.text ?? null }))
+    .join("、");
+}
+
+/** 一局各場的比分，例如「2：1」（主隊在前）；只有一場時為空字串。 */
+export function legScore(match: Pick<Match, "home_team_id" | "away_team_id">, game: MatchGame): string {
+  if (game.legs.length <= 1) return "";
+  const count = (id: string) => game.legs.filter((l) => l.state === "done" && l.winner_team_id === id).length;
+  return `${count(match.home_team_id)}：${count(match.away_team_id)}`;
 }
 
 /** 選手名稱加上讓分，例如「王小明（起始 461（受讓 40））」。 */

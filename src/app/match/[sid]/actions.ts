@@ -35,7 +35,8 @@ async function run(sid: string, done: string, anchor: string, action: (matchId: 
 
 export async function recordGameAction(sid: string, itemId: string, formData: FormData) {
   const winner = text(formData, "winner");
-  await run(sid, winner ? "已暫存勝敗，尚未送出" : "已清除勝敗", `#game-${itemId}`, (id, team) => recordGame(id, team, itemId, winner));
+  const gameNo = Number(text(formData, "game_no") || "1");
+  await run(sid, winner ? "已暫存勝敗，尚未送出" : "已清除勝敗", `#game-${itemId}`, (id, team) => recordGame(id, team, itemId, winner, gameNo));
 }
 
 export async function takeScorerAction(sid: string) {
