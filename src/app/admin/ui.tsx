@@ -10,10 +10,15 @@ export function ConfirmButton({
   message,
   className,
   formAction,
+  name,
+  value,
   children,
 }: {
   message: string;
   className?: string;
+  /** 送出時帶上這個按鈕的 name／value（同一個表單有多個按鈕時區分動作）。 */
+  name?: string;
+  value?: string;
   /** 同一個表單中送到另一個 Server Action。 */
   formAction?: (formData: FormData) => void | Promise<void>;
   children: ReactNode;
@@ -23,6 +28,8 @@ export function ConfirmButton({
       type="submit"
       className={className}
       formAction={formAction}
+      name={name}
+      value={value}
       onClick={(e) => {
         if (!window.confirm(message)) e.preventDefault();
       }}

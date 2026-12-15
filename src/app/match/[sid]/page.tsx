@@ -16,126 +16,39 @@ import {
   playerWithHandicap,
   summarizeAwards,
   teamName,
-  type AwardType,
   type Match,
   type MatchGame,
-  type MatchLeg,
 } from "@/lib/matches";
-import { addAwardAction, confirmMatchAction, recordGameAction, removeAwardAction, submitResultAction, takeScorerAction } from "./actions";
-import { AwardForm } from "./award-form";
+import { confirmMatchAction, saveEntriesAction, submitResultAction, takeScorerAction } from "./actions";
+import { MatchForm, type GameView } from "./match-form";
 import { SubmitResult } from "./submit-result";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "當日賽事・飛鏢聯賽" };
 
-/** 登記一場的勝敗。只有負責登記的隊伍看得到按鈕。 */
-function WinnerForm({ match, game, leg }: { match: Match; game: MatchGame; leg: MatchLeg }) {
-  return (
-    <form action={recordGameAction.bind(null, match.sid, game.item_id)} className="winner">
-      <input type="hidden" name="game_no" value={leg.game_no} />
-      {[match.home_team_id, match.away_team_id].map((id) => (
-        <button
-          key={id}
-          type="submit"
-          name="winner"
-          value={id}
-          className={leg.winner_team_id === id ? "success" : undefined}
-          aria-pressed={leg.winner_team_id === id}
-        >
-          {leg.winner_team_id === id && <Icon name="check" size={15} />} {teamName(match, id)} 勝
-        </button>
-      ))}
-      {leg.winner_team_id && <button type="submit" name="winner" value="" className="sm ghost">清除</button>}
-    </form>
-  );
-}
-
-const LEG_STATE_TEXT: Record<MatchLeg["state"], string> = {
-  done: "",
-  open: "",
-  waiting: "前兩場 1:1 時才加賽",
-  skipped: "不用加賽",
-};
-
-/** 一局有多場時，每一場的選手讓分與勝敗。 */
-function Legs({ match, game, scorer }: { match: Match; game: MatchGame; scorer: boolean }) {
-  return (
-    <div className="legs">
-      {game.legs.map((leg) => (
-        <div key={leg.game_no} className={`leg leg-${leg.state}`}>
-          <div className="row between">
-            <b>{leg.label}：{leg.name}</b>
-            {leg.winner_team_id ? <span className="badge yes">勝：{teamName(match, leg.winner_team_id)}</span>
-              : LEG_STATE_TEXT[leg.state] ? <span className="faint">{LEG_STATE_TEXT[leg.state]}</span> : <span className="badge pending">未登記</span>}
-          </div>
-          {leg.handicaps.length > 0 && leg.state !== "skipped" && (
-            <div className="faint">
-              {[match.home_team_id, match.away_team_id].map((id) => legPlayers(game, leg, id)).filter(Boolean).join(" vs ")}
-            </div>
-          )}
-          {scorer && (leg.state === "open" || leg.state === "done") && <WinnerForm match={match} game={game} leg={leg} />}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** 本隊這一局每位上場隊員的 Award，各自獨立紀錄。 */
-function MyAwards({ match, game, teamId, types }: { match: Match; game: MatchGame; teamId: string; types: AwardType[] }) {
-  const players = [...new Map(game.players.filter((p) => p.team_id === teamId && p.player_id).map((p) => [p.player_id!, p])).values()];
-  if (players.length === 0) return <div className="faint">本隊這一局沒有排人</div>;
-  return (
-    <div className="stack" style={{ gap: 12 }}>
-      {players.map((player) => (
-        <div key={player.player_id} className="award-player">
-          <div className="row">
-            <b>{player.label}</b>
-            {game.awards
-              .filter((a) => a.team_id === teamId && a.player_id === player.player_id)
-              .map((award) => (
-                <form key={award.id} action={removeAwardAction.bind(null, match.sid, game.item_id, award.id)}>
-                  <button type="submit" className="award-tag" aria-label={`移除 ${player.label} 的 ${awardLabel(award)}`}>
-                    {awardLabel(award)}{award.times > 1 && ` ×${award.times}`} <Icon name="x" size={12} />
-                  </button>
-                </form>
-              ))}
-          </div>
-          <AwardForm action={addAwardAction.bind(null, match.sid, game.item_id)} playerId={player.player_id!} playerName={player.label} types={types} />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function EditableGame({ match, game, index, teamId, types }: { match: Match; game: MatchGame; index: number; teamId: string; types: AwardType[] }) {
+/** 給登記表單的一局資料（只傳畫面需要的字串，不含伺服器端的函式）。 */
+function gameView(match: Match, game: MatchGame, teamId: string): GameView {
   const opponent = teamId === match.home_team_id ? match.away_team_id : match.home_team_id;
-  const theirs = summarizeAwards(game.awards, opponent);
   const names = (id: string) => game.players.filter((p) => p.team_id === id).map(playerWithHandicap).join("、") || "未排";
-  const multi = game.legs.length > 1;
-  const score = legScore(match, game);
-  return (
-    <div className="public-card" id={`game-${game.item_id}`}>
-      <div className="row between">
-        <h2>{index + 1}. {game.name}</h2>
-        {game.winner_team_id ? <span className="badge yes">勝：{teamName(match, game.winner_team_id)}{score && `（${score}）`}</span>
-          : <span className="badge pending">{score && score !== "0：0" ? `進行中 ${score}` : "未登記"}</span>}
-      </div>
-      <div className="muted" style={{ margin: "6px 0 12px" }}>
-        {match.home_name}：{names(match.home_team_id)}<br />
-        {match.away_name}：{names(match.away_team_id)}
-      </div>
-      {multi ? <Legs match={match} game={game} scorer={match.scorer_team_id === teamId} />
-        : match.scorer_team_id === teamId && <WinnerForm match={match} game={game} leg={game.legs[0]} />}
-      <div className="group-label">本隊 Award</div>
-      <MyAwards match={match} game={game} teamId={teamId} types={types} />
-      {theirs.length > 0 && (
-        <>
-          <div className="group-label">對方 Award</div>
-          {theirs.map((a) => <div key={a.label} className="muted">{a.label}：{a.awards}</div>)}
-        </>
-      )}
-    </div>
-  );
+  const mine = [...new Map(game.players.filter((p) => p.team_id === teamId && p.player_id).map((p) => [p.player_id!, p])).values()];
+  return {
+    item_id: game.item_id,
+    name: game.name,
+    home_players: names(match.home_team_id),
+    away_players: names(match.away_team_id),
+    legs: game.legs.map((leg) => ({
+      game_no: leg.game_no,
+      label: leg.label,
+      name: leg.name,
+      players: leg.handicaps.length > 0 ? [match.home_team_id, match.away_team_id].map((id) => legPlayers(game, leg, id)).filter(Boolean).join(" vs ") : "",
+    })),
+    winners: game.legs.map((leg) => leg.winner_team_id),
+    my_players: mine.map((p) => ({ id: p.player_id!, label: p.label })),
+    my_awards: game.awards
+      .filter((a) => a.team_id === teamId)
+      .map((a) => ({ id: a.id, player_id: a.player_id, text: `${awardLabel(a)}${a.times > 1 ? ` ×${a.times}` : ""}` })),
+    theirs: summarizeAwards(game.awards, opponent),
+  };
 }
 
 /** 浮動視窗裡的簡易結果：比分、每局勝隊、雙方 Award。 */
@@ -267,14 +180,19 @@ export default async function MatchPage({ params, searchParams }: { params: Prom
         {editable && (
           <>
             {match.status === "review" && <div className="group-label">更正戰績</div>}
-            {detail.games.map((game, i) => (
-              <EditableGame key={game.item_id} match={match} game={game} index={i} teamId={viewer} types={types} />
-            ))}
-            {match.status === "ready" && (
+            <MatchForm
+              key={match.revision}
+              action={saveEntriesAction.bind(null, sid)}
+              home={{ id: match.home_team_id, name: match.home_name }}
+              away={{ id: match.away_team_id, name: match.away_name }}
+              scorer={match.scorer_team_id === viewer}
+              games={detail.games.map((game) => gameView(match, game, viewer))}
+              types={types}
+              footer={match.status === "ready" && (
               <div className="public-card">
                 <h2 style={{ marginBottom: 8 }}>送出戰績</h2>
                 {match.scorer_team_id !== viewer ? (
-                  <div className="muted">本隊 Award 登記後會自動儲存。勝敗全部登記完，由 <b>{teamName(match, match.scorer_team_id)}</b> 的隊長送出。</div>
+                  <div className="muted">本隊 Award 按「儲存」後會暫存。勝敗全部登記完，由 <b>{teamName(match, match.scorer_team_id)}</b> 的隊長送出。</div>
                 ) : done < match.games_total ? (
                   <div className="muted">目前的內容只是暫存，還有 <b>{match.games_total - done}</b> 局沒有登記勝敗，全部登記完才能送出。</div>
                 ) : (
@@ -286,9 +204,10 @@ export default async function MatchPage({ params, searchParams }: { params: Prom
                   </>
                 )}
               </div>
-            )}
+              )}
+            />
             <p className="footnote">
-              不用照順序登記，送出前都可以更正。
+              勝敗與 Award 選好後按「儲存」，不用照順序登記，送出前都可以更正。
               <br /><Link href={`/match/${sid}`}>重新整理</Link>可看到對方剛登記的內容。
             </p>
           </>

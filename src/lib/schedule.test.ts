@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { eulerRounds, generateRounds, matchDates, type Rounds } from "./schedule";
+import { eulerRounds, generateRounds, hasBackToBackBye, matchDates, type Rounds } from "./schedule";
 
 const teams = (n: number) => Array.from({ length: n }, (_, i) => `T${i}`);
 const pairKey = (a: string, b: string) => [a, b].sort().join("-");
@@ -31,6 +31,7 @@ describe("單循環", () => {
     expect(pairs).toHaveLength((n * (n - 1)) / 2);
     expect(new Set(pairs).size).toBe(pairs.length);
     expect(rounds).toHaveLength(n % 2 ? n : n - 1);
+    expect(hasBackToBackBye(teams(n), rounds)).toBe(false);
   });
 });
 
@@ -43,6 +44,23 @@ describe("雙循環", () => {
     expect(matches).toHaveLength(n * (n - 1));
     expect(new Set(matches).size).toBe(matches.length);
   }, 20_000);
+
+  it.each([3, 5, 7, 9, 11, 13, 21])("%i 隊（奇數）：每週一隊輪空、每隊輪空兩次，輪空的隊伍下週一定出賽；共 2n 週", (n) => {
+    for (let k = 0; k < 20; k++) {
+      const rounds = generateRounds("double", teams(n));
+      expectNoClash(rounds);
+      expectNoBackToBackHome(rounds);
+      expect(new Set(rounds.flat().map(([h, a]) => `${h}>${a}`)).size).toBe(n * (n - 1));
+      expect(rounds).toHaveLength(2 * n);
+      expect(rounds.every((r) => r.length === (n - 1) / 2)).toBe(true);
+      expect(hasBackToBackBye(teams(n), rounds)).toBe(false);
+    }
+  });
+
+  it("判斷連續兩週輪空", () => {
+    expect(hasBackToBackBye(["A", "B", "C"], [[["A", "B"]], [["A", "C"]], [["C", "B"]]])).toBe(false);
+    expect(hasBackToBackBye(["A", "B", "C"], [[["A", "B"]], [["B", "A"]], [["C", "B"]]])).toBe(true);
+  });
 
   it("後備排法（歐拉迴路）同樣符合規則", () => {
     for (const n of [2, 3, 4, 7, 12]) {

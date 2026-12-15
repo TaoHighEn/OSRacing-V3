@@ -79,7 +79,7 @@ export async function createGameType(input: GameTypeInput): Promise<string | nul
   }
 }
 
-/** 改名會同步更新各聯賽中沒有自訂局名、使用這個項目的局名。 */
+/** 改名會同步更新各聯賽中使用這個項目的局名（局名由場次名稱組成）。 */
 export async function updateGameType(id: string, input: GameTypeInput): Promise<string | null> {
   if (!/^\d+$/.test(id)) return "找不到項目";
   try {

@@ -25,16 +25,14 @@ import { returnLineup } from "@/lib/match-day";
 import { describeTeamPush, notifyMatch } from "@/lib/match-notify";
 import { getMatch, getMatchDetail } from "@/lib/matches";
 import {
-  addItem,
   createLeague,
-  deleteItem,
   deleteLeague,
   getLeague,
-  moveItem,
   parseItem,
   parseLeague,
-  updateItem,
+  saveItems,
   updateLeague,
+  type ItemInput,
 } from "@/lib/leagues";
 import { applyRichMenu, ensureSystemRichMenu, hideAdminMenu } from "@/lib/richmenu";
 import { disableTeam, enableTeam, updateTeamInfo } from "@/lib/team-admin";
@@ -264,37 +262,38 @@ async function itemChange<T>(path: string, run: () => Promise<T>): Promise<T> {
   }
 }
 
-export async function addItemSystemAction(leagueId: string, formData: FormData) {
+/**
+ * 比賽項目表單（整份一起儲存）：item_id 是畫面上既有的各局，new_key 是新增的列（三場都沒選的空白列略過），
+ * 各局欄位以 i{id}_、n{key}_ 開頭。op：save，或 up:{id}、down:{id}、delete:{id}（先存其他修改再移動／刪除）。
+ */
+export async function saveItemsSystemAction(leagueId: string, formData: FormData) {
   await requireSystemAdmin();
   const path = leaguePath(leagueId);
   if (!(await getLeague(leagueId))) back("/system/leagues", "error", "找不到聯賽");
-  const item = parseItem(formData);
-  if ("error" in item) back(path, "error", item.error);
-  const name = await itemChange(path, () => addItem(leagueId, item));
-  back(path, "ok", `已新增項目「${name}」`);
-}
+  const [verb, target] = String(formData.get("op") ?? "save").split(":");
+  const remove = verb === "delete" ? target : null;
+  const move = verb === "up" || verb === "down" ? { id: target, direction: (verb === "up" ? -1 : 1) as -1 | 1 } : null;
 
-export async function updateItemSystemAction(leagueId: string, itemId: string, formData: FormData) {
-  await requireSystemAdmin();
-  const path = leaguePath(leagueId);
-  const item = parseItem(formData);
-  if ("error" in item) back(path, "error", item.error);
-  const name = await itemChange(path, () => updateItem(leagueId, itemId, item));
-  if (!name) back(path, "error", "找不到項目");
-  back(path, "ok", `已更新項目「${name}」`);
-}
-
-export async function moveItemSystemAction(leagueId: string, itemId: string, direction: -1 | 1) {
-  await requireSystemAdmin();
-  await itemChange(leaguePath(leagueId), () => moveItem(leagueId, itemId, direction));
-  revalidatePath(leaguePath(leagueId));
-  redirect(leaguePath(leagueId));
-}
-
-export async function deleteItemSystemAction(leagueId: string, itemId: string) {
-  await requireSystemAdmin();
-  await itemChange(leaguePath(leagueId), () => deleteItem(leagueId, itemId));
-  back(leaguePath(leagueId), "ok", "項目已刪除，各隊已排的人員一併移除");
+  const ids = formData.getAll("item_id").map(String);
+  const updates: { id: string; item: ItemInput }[] = [];
+  for (const id of ids) {
+    if (id === remove) continue;
+    const item = parseItem(formData, `i${id}_`);
+    if ("error" in item) back(path, "error", `第 ${updates.length + 1} 局：${item.error}`);
+    updates.push({ id, item });
+  }
+  const adds: ItemInput[] = [];
+  for (const key of formData.getAll("new_key").map(String)) {
+    const prefix = `n${key}_`;
+    const blank = [1, 2, 3].every((n) => !String(formData.get(`${prefix}game_type_id_${n}`) ?? ""));
+    if (blank) continue;
+    const item = parseItem(formData, prefix);
+    if ("error" in item) back(path, "error", `第 ${updates.length + adds.length + 1} 局：${item.error}`);
+    adds.push(item);
+  }
+  const { added } = await itemChange(path, () => saveItems(leagueId, { updates, adds, remove, move }));
+  const done = remove ? "已刪除這一局，各隊已排的人員一併移除" : move ? "已調整順序" : "比賽項目已儲存";
+  back(path, "ok", added > 0 ? `${done}（新增 ${added} 局）` : done);
 }
 
 // ---- 開賽與賽事 ----

@@ -476,6 +476,14 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 .award-form select { flex: 1 1 140px; min-width: 0; }
 .award-form label { display: flex; align-items: center; gap: 6px; flex: none; font-size: 0.85rem; color: var(--muted); }
 .award-form input[type="number"] { width: 72px; flex: none; }
+.award-tag.pending { background: #fff; border: 1px dashed var(--brand); }
+.award-tag.removed { text-decoration: line-through; opacity: 0.5; }
+.field-error { color: var(--danger); font-size: 0.8rem; margin-top: 4px; }
+/* 當日賽事：固定在畫面下方的儲存列 */
+.save-bar { position: sticky; bottom: 12px; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  background: #fff; border-radius: 14px; box-shadow: var(--shadow-lg); padding: 10px 12px 10px 16px; margin-bottom: 16px; color: var(--faint); font-size: 0.9rem; }
+.save-bar.dirty { color: var(--wait, #b45309); font-weight: 700; outline: 2px solid #f59e0b; }
+.save-bar button { min-width: 120px; }
 .modal { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: 20px; border: 0; border-radius: 16px; background: #fff; color: inherit; box-shadow: 0 24px 64px rgb(0 0 0 / 0.3); overflow: hidden; }
 .modal[open] { display: flex; flex-direction: column; gap: 12px; }
 .modal::backdrop { background: rgb(13 20 16 / 0.6); }
@@ -542,9 +550,10 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
   .game-grid > .game-name { grid-column: 1 / -1; }
 }
 
-/* 聯賽的一局：局名、人數，加上最多 3 場（各場可勾雪分） */
+/* 聯賽的一局：人數，加上最多 3 場（各場可勾雪分）；局名由場次名稱組成 */
 .item-row { display: flex; flex-direction: column; gap: 8px; }
 .item-fields { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 8px 10px; margin-bottom: 10px; }
+.item-fields > label { grid-column: 1 / -1; max-width: 140px; }
 .item-fields > label > span { display: block; font-size: 0.75rem; color: var(--faint); margin-bottom: 3px; }
 .item-fields > label > input, .item-fields > label > select { width: 100%; min-width: 0; }
 .item-game { grid-column: 1 / -1; display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 8px; align-items: center; }

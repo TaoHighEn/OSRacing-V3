@@ -206,31 +206,29 @@ export async function applyTimesToOpenEvents(raceId: string, startTime: string, 
 // ---- 比賽項目 ----
 
 export type ItemGameInput = { gameTypeId: string; xuefen: boolean };
-/** name：自訂局名，空白時用場次名稱組成（例如「701＋Cricket」）。 */
-export type ItemInput = { name: string; slots: number; games: ItemGameInput[] };
+/** 局名不另外填，一律用場次名稱組成（例如「701（雪分）＋Cricket」）。 */
+export type ItemInput = { slots: number; games: ItemGameInput[] };
 
 /**
- * 表單欄位：name（可空白）、slots、game_type_id_1～3、xuefen_1～3。
+ * 表單欄位：slots、game_type_id_1～3、xuefen_1～3（prefix 用來區分同一個表單裡的多局）。
  * 第 1 場必填；第 2 場有填時，第 3 場（1:1 時的加賽）也要填。
  */
-export function parseItem(formData: FormData): ItemInput | { error: string } {
-  const get = (key: string) => String(formData.get(key) ?? "").trim();
-  const name = get("name");
-  const slots = Number(formData.get("slots"));
-  const ids = Array.from({ length: MAX_ITEM_GAMES }, (_, i) => get(`game_type_id_${i + 1}`) || (i === 0 ? get("game_type_id") : ""));
+export function parseItem(formData: FormData, prefix = ""): ItemInput | { error: string } {
+  const get = (key: string) => String(formData.get(prefix + key) ?? "").trim();
+  const slots = Number(formData.get(prefix + "slots"));
+  const ids = Array.from({ length: MAX_ITEM_GAMES }, (_, i) => get(`game_type_id_${i + 1}`) || (i === 0 && !prefix ? get("game_type_id") : ""));
   if (!ids[0]) return { error: "請選擇第 1 場的比賽項目" };
   if (ids.some((id) => id && !/^\d{1,18}$/.test(id))) return { error: "請選擇比賽項目" };
   if (ids[2] && !ids[1]) return { error: "有加賽時要先設定第 2 場" };
   if (ids[1] && !ids[2]) return { error: "有第 2 場時，請設定 1:1 時的加賽項目" };
-  if (name.length > 30) return { error: "局名最多 30 字" };
   if (!Number.isInteger(slots) || slots < 1 || slots > 8) return { error: "上場人數需為 1～8 人" };
-  const games = ids.flatMap((id, i) => (id ? [{ gameTypeId: id, xuefen: formData.get(`xuefen_${i + 1}`) === "on" }] : []));
-  return { name, slots, games };
+  const games = ids.flatMap((id, i) => (id ? [{ gameTypeId: id, xuefen: formData.get(`${prefix}xuefen_${i + 1}`) === "on" }] : []));
+  return { slots, games };
 }
 
 /**
  * 檢查各場的比賽項目（要啟用中；allowInactive 是這一局原本就用的項目，可以保留），
- * 雪分只能用在 01 遊戲，而且限多人賽（上場 2 人以上）。回傳各場名稱與局名。
+ * 雪分只能用在 01 遊戲，而且限多人賽（上場 2 人以上）。回傳各場名稱與局名（由場次名稱組成）。
  */
 async function resolveGames(item: ItemInput, allowInactive: string[] = []): Promise<{ name: string; games: { id: string; name: string; xuefen: boolean }[] }> {
   if (item.games.length === 0 || item.games.length === 2 || item.games.length > MAX_ITEM_GAMES) throw new Error("一局為 1 場，或 2 場加 1 場加賽");
@@ -243,7 +241,7 @@ async function resolveGames(item: ItemInput, allowInactive: string[] = []): Prom
     if (g.xuefen && item.slots < 2) throw new Error("雪分限多人賽，上場人數要 2 人以上");
     return { id: row.id, name: row.name, xuefen: g.xuefen };
   });
-  return { name: item.name || itemAutoName(games), games };
+  return { name: itemAutoName(games), games };
 }
 
 async function writeItemGames(tx: TransactionSql, itemId: string, games: { id: string; xuefen: boolean }[]): Promise<void> {
@@ -255,6 +253,81 @@ async function writeItemGames(tx: TransactionSql, itemId: string, games: { id: s
 async function requirePending(leagueId: string): Promise<void> {
   const rows = await sql`SELECT 1 FROM leagues WHERE id = ${leagueId} AND status = 'pending'`;
   if (rows.length === 0) throw new Error("聯賽已開賽，比賽項目不能再修改");
+}
+
+/** 這一局原本用的比賽項目（已停用的也可以保留）。 */
+async function usedGameTypes(itemId: string): Promise<string[]> {
+  const rows = await sql<{ id: string }[]>`
+    SELECT game_type_id::text AS id FROM league_item_games WHERE item_id = ${itemId}
+    UNION SELECT game_type_id::text FROM league_items WHERE id = ${itemId} AND game_type_id IS NOT NULL`;
+  return rows.map((r) => r.id);
+}
+
+export type ItemsSave = {
+  /** 畫面上既有的各局（依目前順序）。 */
+  updates: { id: string; item: ItemInput }[];
+  /** 新增的局，接在最後面。 */
+  adds: ItemInput[];
+  /** 同時要刪除的局。 */
+  remove?: string | null;
+  /** 儲存後要上移（-1）或下移（1）的局。 */
+  move?: { id: string; direction: -1 | 1 } | null;
+};
+
+/**
+ * 一次儲存整個比賽項目表單：修改既有的局、新增、刪除、調整順序，在同一個交易裡完成；
+ * 任何一局不合規定就全部不存，錯誤訊息標出是第幾局。回傳新增的局數。
+ */
+export async function saveItems(leagueId: string, input: ItemsSave): Promise<{ added: number }> {
+  await requirePending(leagueId);
+  const current = await listItems(leagueId);
+  const known = new Set(current.map((it) => it.id));
+  if (input.updates.some((u) => !known.has(u.id)) || (input.remove && !known.has(input.remove))) {
+    throw new Error("比賽項目已被其他人修改，請重新整理後再試");
+  }
+  if (current.some((it) => it.id !== input.remove && !input.updates.some((u) => u.id === it.id))) {
+    throw new Error("比賽項目已被其他人修改，請重新整理後再試");
+  }
+  const label = (n: number, err: unknown) => new Error(`第 ${n} 局：${err instanceof Error ? err.message : String(err)}`);
+  const kept = input.updates.filter((u) => u.id !== input.remove);
+  type Resolved = { slots: number; name: string; games: { id: string; name: string; xuefen: boolean }[] };
+  const updates: (Resolved & { id: string })[] = [];
+  for (const [i, u] of kept.entries()) {
+    try {
+      updates.push({ id: u.id, slots: u.item.slots, ...(await resolveGames(u.item, await usedGameTypes(u.id))) });
+    } catch (err) {
+      throw label(i + 1, err);
+    }
+  }
+  const adds: Resolved[] = [];
+  for (const [i, item] of input.adds.entries()) {
+    try {
+      adds.push({ slots: item.slots, ...(await resolveGames(item)) });
+    } catch (err) {
+      throw label(kept.length + i + 1, err);
+    }
+  }
+  await sql.begin(async (tx) => {
+    if (input.remove) await tx`DELETE FROM league_items WHERE id = ${input.remove} AND league_id = ${leagueId}`;
+    for (const u of updates) {
+      await tx`UPDATE league_items SET name = ${u.name}, slots = ${u.slots}, game_type_id = ${u.games[0].id} WHERE id = ${u.id} AND league_id = ${leagueId}`;
+      await writeItemGames(tx, u.id, u.games);
+      await tx`DELETE FROM event_lineups WHERE item_id = ${u.id} AND slot > ${u.slots}`;
+    }
+    const order = updates.map((u) => u.id);
+    for (const a of adds) {
+      const [row] = await tx<{ id: string }[]>`
+        INSERT INTO league_items (league_id, name, slots, position, game_type_id)
+        VALUES (${leagueId}, ${a.name}, ${a.slots}, 0, ${a.games[0].id}) RETURNING id`;
+      await writeItemGames(tx, row.id, a.games);
+      order.push(row.id);
+    }
+    const i = input.move ? order.indexOf(input.move.id) : -1;
+    const j = i + (input.move?.direction ?? 0);
+    if (i >= 0 && j >= 0 && j < order.length) [order[i], order[j]] = [order[j], order[i]];
+    for (const [index, id] of order.entries()) await tx`UPDATE league_items SET position = ${index + 1} WHERE id = ${id}`;
+  });
+  return { added: adds.length };
 }
 
 /** 新增一局，回傳局名。 */

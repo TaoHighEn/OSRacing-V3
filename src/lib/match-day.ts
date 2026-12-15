@@ -151,44 +151,69 @@ export async function submitResult(matchId: string, teamId: string, revision: nu
 }
 
 /**
- * 登記一局中某一場的勝隊；winnerId 為空字串表示清除。只有負責登記的那一隊可以操作。
- * 一局有 3 場時，第 3 場是 1:1 時的加賽：前兩場都登記且各贏一場才能登記，
+ * 把一局各場的勝隊改成 desired（依場次，null 表示未登記），回傳是否有變更。
+ * 一局有 3 場時，第 3 場是 1:1 時的加賽：前兩場各贏一場才能登記（strictGameNo 是正要登記的場次，是加賽而不需要時報錯；其他情況直接略過），
  * 前兩場改成同一隊贏（或清除）時，已登記的加賽一併清除。
  */
+async function setItemWinners(
+  tx: TransactionSql,
+  match: LockedMatch,
+  itemId: string,
+  desired: (string | null)[],
+  strictGameNo: number | null,
+): Promise<boolean> {
+  requireIds(itemId);
+  if (desired.some((w) => w && w !== match.home_team_id && w !== match.away_team_id)) throw new Error("勝隊不正確");
+  const [item] = await tx<{ total: number }[]>`
+    SELECT GREATEST((SELECT count(*) FROM league_item_games g WHERE g.item_id = i.id), 1)::int AS total
+    FROM league_items i WHERE i.id = ${itemId} AND i.league_id = ${match.league_id}`;
+  if (!item) throw new Error("找不到比賽項目");
+  const rows = await tx<{ game_no: number; winner_team_id: string }[]>`
+    SELECT game_no, winner_team_id FROM match_games WHERE match_id = ${match.id} AND item_id = ${itemId}`;
+  const before = Array.from({ length: item.total }, (_, i) => rows.find((r) => r.game_no === i + 1)?.winner_team_id ?? null);
+  const after = Array.from({ length: item.total }, (_, i) => desired[i] ?? null);
+  // 加賽不需要時清掉（使用者正要登記不需要的加賽時，回報錯誤）
+  for (const [i, state] of gameStates(item.total, after).entries()) {
+    if (state !== "waiting" && state !== "skipped") continue;
+    if (after[i] && strictGameNo === i + 1 && isTiebreak(item.total, i + 1)) throw new Error("前兩場各贏一場（1:1）時才需要加賽");
+    after[i] = null;
+  }
+  if (after.every((w, i) => w === before[i])) return false;
+  for (const [i, w] of after.entries()) {
+    if (w === before[i]) continue;
+    if (w) {
+      await tx`
+        INSERT INTO match_games (match_id, item_id, game_no, winner_team_id) VALUES (${match.id}, ${itemId}, ${i + 1}, ${w})
+        ON CONFLICT (match_id, item_id, game_no) DO UPDATE SET winner_team_id = EXCLUDED.winner_team_id, recorded_at = now()`;
+    } else {
+      await tx`DELETE FROM match_games WHERE match_id = ${match.id} AND item_id = ${itemId} AND game_no = ${i + 1}`;
+    }
+  }
+  return true;
+}
+
+async function currentWinners(tx: TransactionSql, match: LockedMatch, itemId: string): Promise<(string | null)[]> {
+  const rows = await tx<{ game_no: number; winner_team_id: string }[]>`
+    SELECT game_no, winner_team_id FROM match_games WHERE match_id = ${match.id} AND item_id = ${itemId}`;
+  return Array.from({ length: 3 }, (_, i) => rows.find((r) => r.game_no === i + 1)?.winner_team_id ?? null);
+}
+
+function requireScorer(match: LockedMatch, teamId: string): void {
+  if (match.scorer_team_id !== teamId) throw new Error("目前由對方隊長登記勝敗，需要的話請先按「改由本隊登記」");
+}
+
+/** 登記一局中某一場的勝隊；winnerId 為空字串表示清除。只有負責登記的那一隊可以操作。 */
 export async function recordGame(matchId: string, teamId: string, itemId: string, winnerId: string, gameNo = 1): Promise<MatchChange> {
   requireIds(itemId);
   return withMatch(matchId, teamId, ["ready", "review"], async (tx, match, change) => {
-    if (match.scorer_team_id !== teamId) throw new Error("目前由對方隊長登記勝敗，需要的話請先按「改由本隊登記」");
-    if (winnerId && winnerId !== match.home_team_id && winnerId !== match.away_team_id) throw new Error("勝隊不正確");
-    const [item] = await tx<{ total: number }[]>`
-      SELECT GREATEST((SELECT count(*) FROM league_item_games g WHERE g.item_id = i.id), 1)::int AS total
-      FROM league_items i WHERE i.id = ${itemId} AND i.league_id = ${match.league_id}`;
-    if (!item) throw new Error("找不到比賽項目");
-    if (!Number.isInteger(gameNo) || gameNo < 1 || gameNo > item.total) throw new Error("找不到這一場");
-    const rows = await tx<{ game_no: number; winner_team_id: string }[]>`
-      SELECT game_no, winner_team_id FROM match_games WHERE match_id = ${match.id} AND item_id = ${itemId}`;
-    const before = Array.from({ length: item.total }, (_, i) => rows.find((r) => r.game_no === i + 1)?.winner_team_id ?? null);
-    const after = [...before];
-    after[gameNo - 1] = winnerId || null;
-    if (winnerId && isTiebreak(item.total, gameNo) && gameStates(item.total, before)[gameNo - 1] !== "open" && gameStates(item.total, before)[gameNo - 1] !== "done") {
-      throw new Error("前兩場各贏一場（1:1）時才需要加賽");
-    }
-    // 加賽不再需要時清掉
-    gameStates(item.total, after).forEach((state, i) => {
-      if (state === "waiting" || state === "skipped") after[i] = null;
-    });
-    if (after.every((w, i) => w === before[i])) return; // 沒有變更就不影響確認
-    for (const [i, w] of after.entries()) {
-      if (w === before[i]) continue;
-      if (w) {
-        await tx`
-          INSERT INTO match_games (match_id, item_id, game_no, winner_team_id) VALUES (${match.id}, ${itemId}, ${i + 1}, ${w})
-          ON CONFLICT (match_id, item_id, game_no) DO UPDATE SET winner_team_id = EXCLUDED.winner_team_id, recorded_at = now()`;
-      } else {
-        await tx`DELETE FROM match_games WHERE match_id = ${match.id} AND item_id = ${itemId} AND game_no = ${i + 1}`;
-      }
-    }
-    await afterRecordChange(tx, match, change, true);
+    requireScorer(match, teamId);
+    if (!Number.isInteger(gameNo) || gameNo < 1 || gameNo > 3) throw new Error("找不到這一場");
+    const desired = await currentWinners(tx, match, itemId);
+    desired[gameNo - 1] = winnerId || null;
+    const [{ total }] = await tx<{ total: number }[]>`
+      SELECT GREATEST(count(*), 1)::int AS total FROM league_item_games WHERE item_id = ${itemId}`;
+    if (gameNo > total) throw new Error("找不到這一場");
+    if (await setItemWinners(tx, match, itemId, desired, gameNo)) await afterRecordChange(tx, match, change, true);
   });
 }
 
@@ -202,35 +227,71 @@ export async function takeScorer(matchId: string, teamId: string): Promise<Match
 export type AwardInput = { itemId: string; playerId: string; code: string; mark: string; times: string };
 
 /** 新增自己隊員的 Award。只能選這一局有上場的人；MARK 必須是 5～9；OFF 以外的項目要填次數 1～10。 */
-export async function addAward(matchId: string, teamId: string, input: AwardInput): Promise<MatchChange> {
+async function insertAward(tx: TransactionSql, match: LockedMatch, teamId: string, input: AwardInput): Promise<void> {
   requireIds(input.itemId, input.playerId);
+  const [type] = await tx<{ needs_value: boolean; has_count: boolean }[]>`SELECT needs_value, has_count FROM award_types WHERE code = ${input.code}`;
+  if (!type) throw new Error("請選擇 Award 項目");
+  if (type.needs_value && !/^[5-9]$/.test(input.mark)) throw new Error(`${input.code} 請輸入 5、6、7、8 或 9`);
+  const mark = type.needs_value ? Number(input.mark) : null;
+  if (type.has_count && !/^([1-9]|10)$/.test(input.times)) throw new Error(`${input.code} 的次數請輸入 1～${AWARD_TIMES_MAX}`);
+  const times = type.has_count ? Number(input.times) : 1;
+  const inserted = await tx`
+    INSERT INTO match_awards (match_id, team_id, item_id, player_id, player_label, award_code, mark_value, times)
+    SELECT lp.match_id, lp.team_id, lp.item_id, lp.player_id, lp.player_label, ${input.code}, ${mark}::smallint, ${times}::smallint
+    FROM match_lineup_players lp
+    WHERE lp.match_id = ${match.id} AND lp.team_id = ${teamId} AND lp.item_id = ${input.itemId} AND lp.player_id = ${input.playerId}
+    LIMIT 1
+    RETURNING id`;
+  if (inserted.length === 0) throw new Error("請選擇這一局有上場的本隊隊員");
+}
+
+async function deleteAward(tx: TransactionSql, match: LockedMatch, teamId: string, awardId: string): Promise<void> {
+  requireIds(awardId);
+  const removed = await tx`
+    DELETE FROM match_awards WHERE id = ${awardId} AND match_id = ${match.id} AND team_id = ${teamId} RETURNING id`;
+  if (removed.length === 0) throw new Error("找不到這筆 Award，或不是本隊的紀錄（可能已被移除，請重新整理）");
+}
+
+export async function addAward(matchId: string, teamId: string, input: AwardInput): Promise<MatchChange> {
   return withMatch(matchId, teamId, ["ready", "review"], async (tx, match, change) => {
-    const [type] = await tx<{ needs_value: boolean; has_count: boolean }[]>`SELECT needs_value, has_count FROM award_types WHERE code = ${input.code}`;
-    if (!type) throw new Error("請選擇 Award 項目");
-    if (type.needs_value && !/^[5-9]$/.test(input.mark)) throw new Error(`${input.code} 請輸入 5、6、7、8 或 9`);
-    const mark = type.needs_value ? Number(input.mark) : null;
-    if (type.has_count && !/^([1-9]|10)$/.test(input.times)) throw new Error(`${input.code} 的次數請輸入 1～${AWARD_TIMES_MAX}`);
-    const times = type.has_count ? Number(input.times) : 1;
-    const inserted = await tx`
-      INSERT INTO match_awards (match_id, team_id, item_id, player_id, player_label, award_code, mark_value, times)
-      SELECT lp.match_id, lp.team_id, lp.item_id, lp.player_id, lp.player_label, ${input.code}, ${mark}::smallint, ${times}::smallint
-      FROM match_lineup_players lp
-      WHERE lp.match_id = ${match.id} AND lp.team_id = ${teamId} AND lp.item_id = ${input.itemId} AND lp.player_id = ${input.playerId}
-      LIMIT 1
-      RETURNING id`;
-    if (inserted.length === 0) throw new Error("請選擇這一局有上場的本隊隊員");
+    await insertAward(tx, match, teamId, input);
     await afterRecordChange(tx, match, change);
   });
 }
 
 export async function removeAward(matchId: string, teamId: string, awardId: string): Promise<MatchChange> {
-  requireIds(awardId);
   return withMatch(matchId, teamId, ["ready", "review"], async (tx, match, change) => {
-    const removed = await tx`
-      DELETE FROM match_awards WHERE id = ${awardId} AND match_id = ${match.id} AND team_id = ${teamId} RETURNING id`;
-    if (removed.length === 0) throw new Error("找不到這筆 Award，或不是本隊的紀錄");
+    await deleteAward(tx, match, teamId, awardId);
     await afterRecordChange(tx, match, change);
   });
+}
+
+export type MatchEntries = {
+  /** 有變更的局：各場的勝隊（依場次，null 表示未登記）。只有負責登記勝敗的隊伍可以帶。 */
+  winners: { itemId: string; games: (string | null)[] }[];
+  addAwards: AwardInput[];
+  removeAwards: string[];
+};
+
+/**
+ * 當日賽事頁的「儲存」：勝敗與本隊 Award 一次寫入，任何一筆不合規定就全部不存。
+ * 有變更才把版本加一、清掉已有的確認；勝敗有變更且已送出時，退回比賽中要重新送出。回傳是否有變更。
+ */
+export async function saveMatchEntries(matchId: string, teamId: string, input: MatchEntries): Promise<MatchChange & { changed: boolean }> {
+  let changed = false;
+  const change = await withMatch(matchId, teamId, ["ready", "review"], async (tx, match, change) => {
+    if (input.winners.length > 0) requireScorer(match, teamId);
+    let winnersChanged = false;
+    for (const w of input.winners) {
+      if (w.games.length > 3) throw new Error("找不到這一場");
+      if (await setItemWinners(tx, match, w.itemId, w.games, null)) winnersChanged = true;
+    }
+    for (const id of input.removeAwards) await deleteAward(tx, match, teamId, id);
+    for (const award of input.addAwards) await insertAward(tx, match, teamId, award);
+    changed = winnersChanged || input.removeAwards.length > 0 || input.addAwards.length > 0;
+    if (changed) await afterRecordChange(tx, match, change, winnersChanged);
+  });
+  return { ...change, changed };
 }
 
 // ---- 確認 -------------------------------------------------------------------

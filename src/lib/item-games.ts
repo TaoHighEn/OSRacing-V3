@@ -28,7 +28,7 @@ export function gameNoLabel(total: number, gameNo: number): string {
   return isTiebreak(total, gameNo) ? "加賽" : `第 ${gameNo} 場`;
 }
 
-/** 沒有自訂名稱時的局名：一般場次的名稱用「＋」連起來，加賽不列入。範例：「701（雪分）＋Cricket」 */
+/** 局名：一般場次的名稱用「＋」連起來，加賽不列入。範例：「701（雪分）＋Cricket」 */
 export function itemAutoName(games: { name: string; xuefen: boolean }[]): string {
   const regular = games.length === 3 ? games.slice(0, 2) : games;
   return regular.map(gameLabel).join("＋");
