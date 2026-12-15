@@ -22,7 +22,8 @@
 - 沒有指定隊長時，由**機器人擁有人**擔任隊長。LINE API 查不到 Channel 的擁有人，所以要在「設定」填入 LINE Developers → Channel → Basic settings 的「Your user ID」，或從本隊好友選擇。
 - 新隊員申請、雙方排賽、戰績確認都由**本隊自己的 LINE 官方帳號**推播給隊長、副隊長（計入本隊額度）。
 - 入隊申請可以直接在 LINE 按「核准加入／婉拒」，也可以在主控台處理，先處理的為準；結果由飛鏢聯賽管理員通知申請人與系統管理員。按鈕的權限以按下當時的隊長設定為準。
-- 隊員等級（`players.level`）目前由隊伍在成員頁手動輸入；`level_source`、`level_updated_at` 保留給日後的其他資料來源。
+- 隊員等級（`players.level`）由背景工作自動查詢，程式獨立放在 `src/lib/ratings/`：以真實姓名查鳳凰國際站（play.phoenixdarts.com）的 **General Rating** 為準，查不到或同名無法判斷時用 pdarts.com.tw 的聯賽 Rating 補。同名規則：只有一邊重名就用單一的那筆；鳳凰重名時用 pdarts 的 PPD／MPR 比對出同一人；兩邊都重名或都查不到時，通知隊長、副隊長到成員頁自行填寫（同一位只通知一次）。查到會覆蓋手動值（`level_source` 記 `phoenix`／`pdarts`），查不到則保留手動值；每次結果記在 `player_ratings`。
+  - 觸發時機：入隊核准、主控台新增成員、成員改名（單一隊員），以及系統管理員按「開賽」前、「完賽」後（整個聯賽的參賽隊員）。都是丟進佇列 `player-ratings` 在背景執行（每則最多 15 位、錯開 90 秒），不影響原本的操作；連線失敗每 10 分鐘重試，最多 6 次。
 
 ## 聯賽：待開賽 → 開賽 → 完賽
 
@@ -131,6 +132,9 @@ Bot 指令：`場次`（待回覆的比賽）、`聯賽`、`成員`、`我的資
 | `LINE_WEBHOOK_AUTO_SYNC` | 否 | `1` 時每次正式部署自動把 LINE Webhook 指向本站。與其他站共用同一個 LINE Channel 時不要開 |
 | `LINE_WEBHOOK_URL` | 否 | 覆寫 Webhook 網址，預設 `https://<正式網域>/api/line/webhook` |
 | `APP_URL` | 否 | 覆寫名單連結的網域，預設為 Vercel 正式網域 |
+| `PDARTS_SUPABASE_URL`、`PDARTS_SUPABASE_KEY` | 否 | pdarts.com.tw 的資料庫位址與公開金鑰（網站前端使用的 anon key），只是初始值。查詢失敗或未設定時，系統會自動打開 pdarts 首頁重新取得，存在資料庫 `settings.pdarts_supabase`，之後優先使用（執行中的網站無法修改 Vercel 環境變數）。重新取得仍失敗時當作沒有 pdarts，只用鳳凰國際站的結果 |
+| `PDARTS` | 否 | `off` 時不查 pdarts |
+| `PLAYER_RATINGS` | 否 | `off` 時關閉隊員等級自動查詢（自動測試會設定） |
 | `LINE_DRY_RUN` | 僅本機 | `1` 時不呼叫 LINE，改用 `/dev/bot` 模擬器。**正式環境不可設定** |
 
 ## LINE 設定

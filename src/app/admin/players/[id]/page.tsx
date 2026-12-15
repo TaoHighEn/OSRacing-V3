@@ -5,6 +5,7 @@ import { requireAdmin } from "@/lib/auth";
 import { formatDate, formatInstant } from "@/lib/dates";
 import { playerLabel, sql, type Player } from "@/lib/db";
 import { listUnboundFriends } from "@/lib/accounts";
+import { describeSource } from "@/lib/ratings/refresh";
 import { deletePlayer, removeMember, unbindPlayerAction, updatePlayer } from "../../actions";
 import { BindForm } from "../../bind-form";
 import { FlashMessage, PageHead, type Flash } from "../../shared";
@@ -33,7 +34,9 @@ export default async function PlayerPage({
     SELECT a.decided_at, ac.line_display_name FROM team_applications a JOIN accounts ac ON ac.id = a.account_id
     WHERE a.player_id = ${id} AND a.team_id = ${team.id} AND a.status = 'approved'`;
 
-  const [leveled] = await sql<{ level_updated_at: Date | null }[]>`SELECT level_updated_at FROM players WHERE id = ${id}`;
+  const [leveled] = await sql<{ level_updated_at: Date | null; level_source: string; lookup_status: string | null; lookup_note: string | null }[]>`
+    SELECT p.level_updated_at, p.level_source, r.status AS lookup_status, r.note AS lookup_note
+    FROM players p LEFT JOIN player_ratings r ON r.player_id = p.id WHERE p.id = ${id}`;
 
   const [races, history, friends] = await Promise.all([
     sql<{ id: string; name: string; bound: boolean; request: string | null }[]>`
@@ -73,7 +76,12 @@ export default async function PlayerPage({
                   <label className="field">
                     <span>等級</span>
                     <input type="text" name="level" maxLength={20} defaultValue={player.level} placeholder="例如：Rt.8、BB" />
-                    <small>目前由隊伍手動輸入，會顯示在 LINE 成員介紹。{leveled?.level_updated_at && `上次更新：${formatInstant(leveled.level_updated_at)}`}</small>
+                    <small>
+                      系統會以真實姓名自動查詢鳳凰 General Rating（查不到時用 pdarts 補），查不到才需要手動填。會顯示在 LINE 成員介紹。
+                      {player.level && ` 來源：${describeSource(leveled?.level_source ?? "manual")}。`}
+                      {leveled?.lookup_status && leveled.lookup_status !== "found" && ` 自動查詢：${leveled.lookup_note}。`}
+                      {leveled?.level_updated_at && ` 上次更新：${formatInstant(leveled.level_updated_at)}`}
+                    </small>
                   </label>
                 </div>
                 <label className="field"><span>備註（會顯示在 LINE 成員介紹）</span><input type="text" name="note" defaultValue={player.note} /></label>

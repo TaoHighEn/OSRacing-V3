@@ -65,6 +65,7 @@ beforeAll(async () => {
     process.env.DATABASE_URL = `postgres://postgres:postgres@127.0.0.1:${PORT}/postgres`;
   }
   process.env.LINE_DRY_RUN = "1";
+  process.env.PLAYER_RATINGS = "off"; // 測試不連外部網站
   m = {
     handler: await import("./bot/handler"),
     line: await import("./line"),
@@ -1006,4 +1007,130 @@ describe("系統管理員管理隊伍：修改、變更密碼、刪除（停用�
     await admin.enableTeam(T2.id);
     await expect(m.notify.openMatchEvent(T2.id, race.match_id)).resolves.toBeTruthy();
   });
+});
+
+describe("隊員等級：背景查詢鳳凰 General Rating，pdarts 補，查不到通知隊長", () => {
+  type P = { plyrId: number; realname: string; nationcode: string; genRtg: string; mlPpd: string; mlMpr: string };
+  const phoenix: Record<string, P[]> = {
+    王小明: [{ plyrId: 1, realname: "王小明", nationcode: "TW", genRtg: "16.64", mlPpd: "28.85", mlMpr: "3.27" }],
+    陳冠宇: [
+      { plyrId: 2, realname: "陳冠宇", nationcode: "TW", genRtg: "14.43", mlPpd: "26.77", mlMpr: "3.03" },
+      { plyrId: 3, realname: "陳冠宇", nationcode: "TW", genRtg: "12.87", mlPpd: "26.08", mlMpr: "2.90" },
+    ],
+    // 部分比對會帶出別人，要排除
+    李補位: [{ plyrId: 4, realname: "李補位二", nationcode: "TW", genRtg: "9.00", mlPpd: "20", mlMpr: "2" }],
+  };
+  const pdPlayers: Record<string, { member_no: string; real_name: string }[]> = { 李補位: [{ member_no: "PD-9", real_name: "李補位" }] };
+  const calls: string[] = [];
+  // pdarts 網站目前的金鑰（anon、屬於 REF 專案）；網站可以換掉它。
+  const REF = "abcdefghij0123456789";
+  const jwt = (payload: object) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.sig`;
+  const SITE_KEY = jwt({ role: "anon", ref: REF });
+  let siteUp = true;
+
+  function fakeFetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+    const url = new URL(String(input));
+    const ok = (data: unknown) => Promise.resolve(new Response(JSON.stringify(data), { status: 200 }));
+    const text = (body: string, status = 200) => Promise.resolve(new Response(body, { status }));
+    calls.push(url.hostname + url.pathname);
+    if (url.hostname === "www.pdarts.com.tw") {
+      if (!siteUp) return text("down", 503);
+      if (url.pathname === "/") return text(`<html><script type="module" crossorigin src="/assets/index-abc.js"></script></html>`);
+      // 網頁程式裡有其他專案的金鑰（service_role）當干擾，只能取 anon
+      return text(`const a="https://${REF}.supabase.co",b="${jwt({ role: "service_role", ref: REF })}",c="${SITE_KEY}";`);
+    }
+    if (url.hostname === "play.phoenixdarts.com") {
+      const key = url.searchParams.get("searchKey") ?? "";
+      if (key === "連線錯") return Promise.resolve(new Response("busy", { status: 503 }));
+      const list = phoenix[key] ?? [];
+      return ok([{ playerList: list, playerTotCnt: list.length }]);
+    }
+    if (url.hostname !== `${REF}.supabase.co` || (init?.headers as Record<string, string>)?.apikey !== SITE_KEY) {
+      return text(`{"message":"Invalid API key"}`, 401);
+    }
+    const fn = url.pathname.split("/").pop();
+    const body = JSON.parse(String(init?.body ?? "{}"));
+    if (fn === "search_players") return ok({ ok: true, players: pdPlayers[body.p_q] ?? [] });
+    if (fn === "get_official_ranking") return ok([{ member_no: "PD-9", real_name: "李補位", rating: 12.3, ppd: 25, mpr: 2.5 }]);
+    if (fn === "public_player_card") return ok({ ok: false });
+    return Promise.resolve(new Response("not found", { status: 404 }));
+  }
+
+  it("查到寫入等級、同名或查無時通知隊長一次、連線失敗不寫入", async () => {
+    const refresh = await import("./ratings/refresh");
+    const created = await m.teams.createTeam("等級隊", "rating_team", "password-r");
+    if ("error" in created) throw new Error(created.error);
+    const team = created.team;
+    const OWNER = "Utest0000000000000000000000000rate";
+    await m.db.sql`UPDATE teams SET owner_line_user_id = ${OWNER} WHERE id = ${team.id}`;
+    const rows = await m.db.sql<{ id: string; name: string }[]>`
+      INSERT INTO players (team_id, name, level) VALUES
+        (${team.id}, '王小明', ''), (${team.id}, '陳冠宇', ''), (${team.id}, '林手填', 'Rt.8'), (${team.id}, '李補位', ''), (${team.id}, '連線錯', '')
+      RETURNING id, name`;
+    const id = (name: string) => rows.find((r) => r.name === name)!.id;
+
+    vi.stubGlobal("fetch", fakeFetch);
+    // 環境變數裡是舊金鑰：第一次查 pdarts 會失敗，自動從網站重新取得後成功
+    process.env.PDARTS_SUPABASE_URL = "https://oldoldoldoldoldoldol.supabase.co";
+    process.env.PDARTS_SUPABASE_KEY = jwt({ role: "anon", ref: "oldoldoldoldoldoldol" });
+    try {
+      const before = m.line.simLog().length;
+      const s = await refresh.refreshPlayerRatings(rows.map((r) => r.id));
+      expect(s).toMatchObject({ checked: 5, found: 2, missing: 2, errors: 1, notified: ["陳冠宇"] });
+
+      const players = await m.db.sql<{ name: string; level: string; level_source: string }[]>`
+        SELECT name, level, level_source FROM players WHERE team_id = ${team.id} ORDER BY id`;
+      expect(players).toEqual([
+        { name: "王小明", level: "16.64", level_source: "phoenix" },
+        { name: "陳冠宇", level: "", level_source: "manual" },
+        { name: "林手填", level: "Rt.8", level_source: "manual" }, // 查不到時保留手動填的等級，也不通知
+        { name: "李補位", level: "12.30", level_source: "pdarts" },
+        { name: "連線錯", level: "", level_source: "manual" },
+      ]);
+      const ratings = await m.db.sql<{ player_id: string; status: string; external_id: string }[]>`
+        SELECT player_id, status, external_id FROM player_ratings WHERE player_id = ANY(${rows.map((r) => r.id)}::bigint[]) ORDER BY player_id`;
+      expect(ratings.map((r) => [r.player_id, r.status, r.external_id])).toEqual([
+        [id("王小明"), "found", "1"],
+        [id("陳冠宇"), "ambiguous", ""],
+        [id("林手填"), "not_found", ""],
+        [id("李補位"), "found", "PD-9"],
+      ]);
+      // 鳳凰已有唯一答案時不查 pdarts；舊金鑰失敗 1 次 + 新金鑰 3 位
+      expect(calls.filter((c) => c.endsWith("search_players")).length).toBe(4);
+      expect(calls.filter((c) => c === "www.pdarts.com.tw/").length).toBe(1);
+      expect(JSON.parse((await m.db.getSetting("pdarts_supabase"))!)).toMatchObject({ url: `https://${REF}.supabase.co`, key: SITE_KEY });
+
+      const sent = m.line.simLog().slice(before).filter((e) => e.userId === OWNER);
+      expect(sent).toHaveLength(1);
+      expect(json(sent[0].messages)).toContain("陳冠宇（鳳凰國際站同名 2 位）");
+      expect(json(sent[0].messages)).not.toContain("林手填");
+
+      // 再更新一次（例如完賽後）：同一位不重複通知
+      const again = await refresh.refreshPlayerRatings([id("陳冠宇")]);
+      expect(again.notified).toEqual([]);
+      expect(m.line.simLog().slice(before).filter((e) => e.userId === OWNER)).toHaveLength(1);
+
+      // 聯賽的參賽隊員：只取參加中的隊伍
+      const [league] = await m.db.sql<{ id: string }[]>`
+        INSERT INTO leagues (name, weekdays, start_time) VALUES ('等級聯賽', ${[1]}, '20:00') RETURNING id`;
+      const [race] = await m.db.sql<{ id: string }[]>`INSERT INTO races (team_id, league_id) VALUES (${team.id}, ${league.id}) RETURNING id`;
+      await m.db.sql`INSERT INTO race_players (race_id, player_id) VALUES (${race.id}, ${id("王小明")}), (${race.id}, ${id("李補位")})`;
+      expect(await refresh.leaguePlayerIds(league.id)).toEqual([id("王小明"), id("李補位")]);
+
+      // 之後的查詢直接用存起來的新金鑰，不再打開網站
+      const opened = calls.filter((c) => c === "www.pdarts.com.tw/").length;
+      expect(await refresh.lookupRating("李補位")).toMatchObject({ status: "found", source: "pdarts", rating: 12.3 });
+      expect(calls.filter((c) => c === "www.pdarts.com.tw/").length).toBe(opened);
+
+      // pdarts 換了金鑰、網站又連不上：當作沒有 pdarts，不算失敗，鳳凰查得到的人照常
+      await m.db.setSetting("pdarts_supabase", JSON.stringify({ url: `https://${REF}.supabase.co`, key: "revoked" }));
+      siteUp = false;
+      expect(await refresh.lookupRating("李補位")).toEqual({ status: "not_found", note: "鳳凰國際站查無資料（pdarts 暫時無法使用，沒有查詢）" });
+      expect(await refresh.lookupRating("王小明")).toMatchObject({ status: "found", source: "phoenix" });
+    } finally {
+      vi.unstubAllGlobals();
+      delete process.env.PDARTS_SUPABASE_URL;
+      delete process.env.PDARTS_SUPABASE_KEY;
+    }
+  }, 30_000);
 });

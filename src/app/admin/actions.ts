@@ -19,6 +19,7 @@ import { describeTeamPush, notifyChange } from "@/lib/match-notify";
 import { openMatchEvent, remindPending, sendNextEvent } from "@/lib/notify";
 import { saveOfficers, saveVenue } from "@/lib/officers";
 import { LEVEL_MAX, validateName } from "@/lib/players";
+import { queuePlayerRatings } from "@/lib/ratings/queue";
 import {
   changePassword,
   clearLineCredentials,
@@ -312,7 +313,7 @@ export async function createPlayer(formData: FormData) {
   const player = parsePlayer(formData);
   if (player.error) back(path, "error", player.error);
   const raceIds = ids(formData, "race_ids");
-  await sql.begin(async (tx) => {
+  const playerId = await sql.begin(async (tx) => {
     const [row] = await tx<{ id: string }[]>`
       INSERT INTO players (team_id, name, nickname, note, level, level_updated_at)
       VALUES (${team.id}, ${player.name}, ${player.nickname}, ${player.note}, ${player.level}, ${player.level ? sql`now()` : null})
@@ -323,7 +324,9 @@ export async function createPlayer(formData: FormData) {
         SELECT id, ${row.id} FROM races WHERE id = ${raceId} AND team_id = ${team.id}
         ON CONFLICT DO NOTHING`;
     }
+    return row.id;
   });
+  await queuePlayerRatings([playerId], "後台新增成員");
   back(path, "ok", `已新增成員「${player.name}」（尚未綁定 LINE，收不到通知）`);
 }
 
@@ -338,6 +341,7 @@ export async function updatePlayer(id: string, formData: FormData) {
   const player = parsePlayer(formData);
   if (player.error) back(path, "error", player.error);
   const raceIds = ids(formData, "race_ids");
+  const [before] = await sql<{ name: string }[]>`SELECT name FROM players WHERE id = ${id}`;
   await sql.begin(async (tx) => {
     await tx`
       UPDATE players SET name = ${player.name}, nickname = ${player.nickname}, note = ${player.note} WHERE id = ${id}`;
@@ -358,6 +362,7 @@ export async function updatePlayer(id: string, formData: FormData) {
       WHERE player_id = ${id} AND status = 'pending'
         AND race_id IN (SELECT race_id FROM race_players WHERE player_id = ${id})`;
   });
+  if (before && before.name !== player.name) await queuePlayerRatings([id], "成員改名");
   back(path, "ok", "成員資料已更新");
 }
 

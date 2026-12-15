@@ -374,7 +374,7 @@ END $$;
 -- 停用的時間；NULL 表示正常。系統管理員「刪除」隊伍就是停用，資料全部保留，可以恢復。
 ALTER TABLE teams ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ;
 
--- 隊員等級。資料來源待定，目前由各隊手動輸入（manual）。
+-- 隊員等級。由背景工作自動查詢（phoenix / pdarts，見 player_ratings），查不到時由各隊手動輸入（manual）。
 ALTER TABLE players ADD COLUMN IF NOT EXISTS level TEXT NOT NULL DEFAULT '';
 ALTER TABLE players ADD COLUMN IF NOT EXISTS level_source TEXT NOT NULL DEFAULT 'manual';
 ALTER TABLE players ADD COLUMN IF NOT EXISTS level_updated_at TIMESTAMPTZ;
@@ -531,3 +531,17 @@ BEGIN
     EXECUTE format('CREATE TRIGGER match_history_locked BEFORE INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION match_history_locked()', tbl);
   END LOOP;
 END $$;
+
+-- 隊員等級的自動查詢結果（鳳凰國際站 General Rating 為準，pdarts 補）。
+-- 查到時同時寫回 players.level（level_source = phoenix / pdarts）；查不到時保留原本手動填的等級。
+CREATE TABLE IF NOT EXISTS player_ratings (
+  player_id            BIGINT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE,
+  status               TEXT NOT NULL CHECK (status IN ('found', 'not_found', 'ambiguous')),
+  source               TEXT CHECK (source IN ('phoenix', 'pdarts')),
+  rating               NUMERIC(6, 2),
+  external_id          TEXT NOT NULL DEFAULT '',   -- 鳳凰 plyrId 或 pdarts member_no
+  note                 TEXT NOT NULL DEFAULT '',   -- 判斷說明，例如「鳳凰國際站同名 3 位」
+  looked_up_name       TEXT NOT NULL,              -- 查詢時用的真實姓名
+  checked_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+  captain_notified_at  TIMESTAMPTZ                 -- 已通知隊長自行填寫（同一個姓名只通知一次）
+);

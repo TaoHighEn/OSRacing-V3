@@ -18,6 +18,7 @@ import { sql } from "@/lib/db";
 import { ensureDailyClock } from "@/lib/clock";
 import { formatDate } from "@/lib/dates";
 import { finishLeague, parseStart, startLeague, type StartResult } from "@/lib/league-lifecycle";
+import { queueLeagueRatings } from "@/lib/ratings/queue";
 import { returnLineup } from "@/lib/match-day";
 import { describeTeamPush, notifyMatch } from "@/lib/match-notify";
 import { getMatch, getMatchDetail } from "@/lib/matches";
@@ -301,6 +302,8 @@ export async function startLeagueAction(leagueId: string, formData: FormData) {
   const input = parseStart(formData);
   if ("error" in input) back(path, "error", input.error);
   let result: StartResult;
+  // 開賽前更新參賽隊員的等級（背景執行，不等結果）。
+  await queueLeagueRatings(leagueId, "開賽前");
   try {
     result = await startLeague(leagueId, input);
   } catch (err) {
@@ -317,6 +320,8 @@ export async function startLeagueAction(leagueId: string, formData: FormData) {
 export async function finishLeagueAction(leagueId: string) {
   await requireSystemAdmin();
   if (!(await finishLeague(leagueId))) back(leaguePath(leagueId), "error", "只有開賽中的聯賽可以完賽");
+  // 完賽後再更新一次參賽隊員的等級。
+  await queueLeagueRatings(leagueId, "完賽後");
   back(leaguePath(leagueId), "ok", "聯賽已完賽");
 }
 

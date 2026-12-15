@@ -12,6 +12,11 @@
       "experimentalTriggers": [
         { "type": "queue/v2beta", "topic": "daily-notify" }
       ]
+    },
+    "src/app/api/queues/player-ratings/route.ts": {
+      "experimentalTriggers": [
+        { "type": "queue/v2beta", "topic": "player-ratings" }
+      ]
     }
   }
 }

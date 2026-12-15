@@ -1,4 +1,5 @@
 import { sql, type Player } from "./db";
+import { queuePlayerRatings } from "./ratings/queue";
 
 // 主隊機制：
 // 1. 玩家在「註冊官方帳號」註冊（accounts），從隊伍清單選一隊送出申請（team_applications，pending）。
@@ -195,7 +196,10 @@ export async function decideApplication(teamId: string, applicationId: string, a
       WHERE id = ${applicationId}`;
     return { name: app.name, approved: true, playerId: player.id, accountLineUserId: app.line_user_id, accountFollowed: app.line_followed, bound: false };
   }).then(async (result) => {
-    if (result?.approved && result.playerId) result.bound = await autoBindPlayer(teamId, result.playerId);
+    if (result?.approved && result.playerId) {
+      result.bound = await autoBindPlayer(teamId, result.playerId);
+      await queuePlayerRatings([result.playerId], "入隊");
+    }
     return result;
   });
 }
