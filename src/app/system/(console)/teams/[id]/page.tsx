@@ -6,11 +6,12 @@ import { listTeamApplications } from "@/lib/accounts";
 import { formatInstant } from "@/lib/dates";
 import { playerLabel, sql } from "@/lib/db";
 import { listMembers } from "@/lib/members";
-import { getTeamProfile, listOfficers, ROLE_LABEL } from "@/lib/officers";
+import { getTeamProfile, listOfficers, ROLE_LABEL, VENUE_ADDRESS_MAX, VENUE_NAME_MAX } from "@/lib/officers";
 import { requireSystemAdmin } from "@/lib/system";
 import { RICH_MENU_ITEMS, teamRichMenuStatus } from "@/lib/richmenu";
-import { getLineChannel, getTeam } from "@/lib/teams";
-import { applyTeamRichMenuAction } from "../../../actions";
+import { countUnfinishedMatches } from "@/lib/team-admin";
+import { getLineChannel, getTeam, PASSWORD_MIN, TEAM_NAME_MAX } from "@/lib/teams";
+import { applyTeamRichMenuAction, disableTeamAction, enableTeamAction, resetTeamPasswordAction, updateTeamAction } from "../../../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ export default async function SystemTeamPage({ params, searchParams }: { params:
   const flash = await searchParams;
   const team = await getTeam(id);
   if (!team) notFound();
-  const [members, lines, pending, races, channel, menu, profile, officers] = await Promise.all([
+  const [members, lines, pending, races, channel, menu, profile, officers, unfinished] = await Promise.all([
     listMembers(team.id),
     sql<{ id: string; line_user_id: string | null; line_followed: boolean; account_id: string | null }[]>`
       SELECT id, line_user_id, line_followed, account_id FROM players WHERE team_id = ${team.id}`,
@@ -32,22 +33,62 @@ export default async function SystemTeamPage({ params, searchParams }: { params:
     teamRichMenuStatus(team.id),
     getTeamProfile(team.id),
     listOfficers(team.id),
+    countUnfinishedMatches(team.id),
   ]);
   const line = new Map(lines.map((l) => [l.id, l]));
 
   return (
     <>
-      <PageHead crumb={<Link href="/system">總覽</Link>} title={team.name} subtitle={`登入帳號 ${team.login}・隊伍 ID ${team.id}`} />
+      <PageHead crumb={<Link href="/system">總覽</Link>} title={<>{team.name} {team.disabled_at && <span className="badge error">已停用</span>}</>} subtitle={`登入帳號 ${team.login}・隊伍 ID ${team.id}`} />
       <FlashMessage flash={flash} />
+      {team.disabled_at && (
+        <div className="alert warn">
+          <span>這個隊伍已於 {formatInstant(team.disabled_at)} 停用：不能登入、不發送 LINE 通知，也不會排進新的賽程。資料都保留，可以在本頁最下方恢復。</span>
+        </div>
+      )}
+
+      <div className="grid grid-2">
+        <section className="card">
+          <div className="card-head"><h2>隊伍資料</h2></div>
+          <form action={updateTeamAction.bind(null, team.id)}>
+            <div className="card-body stack">
+              <label className="field"><span>隊伍名稱</span><input type="text" name="name" defaultValue={team.name} required maxLength={TEAM_NAME_MAX} /></label>
+              <label className="field">
+                <span>登入帳號（3～32 個英數字，可含 _ . -）</span>
+                <input type="text" name="login" defaultValue={team.login} required minLength={3} maxLength={32} autoComplete="off" autoCapitalize="none" spellCheck={false} />
+                <small>不分大小寫。修改後該隊下次登入要用新帳號。</small>
+              </label>
+              <label className="field"><span>主店店名</span><input type="text" name="venue_name" defaultValue={profile.venue_name} maxLength={VENUE_NAME_MAX} /></label>
+              <label className="field"><span>主店地址</span><input type="text" name="venue_address" defaultValue={profile.venue_address} maxLength={VENUE_ADDRESS_MAX} /></label>
+            </div>
+            <div className="card-foot"><button type="submit" className="primary">儲存隊伍資料</button></div>
+          </form>
+        </section>
+
+        <section className="card">
+          <div className="card-head">
+            <div>
+              <h2>變更密碼</h2>
+              <p>隊伍忘記密碼時使用，不需要舊密碼。變更後該隊所有裝置都要重新登入。</p>
+            </div>
+          </div>
+          <form action={resetTeamPasswordAction.bind(null, team.id)}>
+            <div className="card-body stack">
+              <label className="field"><span>新密碼（至少 {PASSWORD_MIN} 個字元，區分大小寫）</span><input type="password" name="password" required minLength={PASSWORD_MIN} autoComplete="new-password" /></label>
+              <label className="field"><span>再輸入一次新密碼</span><input type="password" name="confirm" required minLength={PASSWORD_MIN} autoComplete="new-password" /></label>
+            </div>
+            <div className="card-foot"><button type="submit" className="primary">變更密碼</button></div>
+          </form>
+        </section>
+      </div>
 
       <section className="card">
-        <div className="card-head"><h2>隊長與主店</h2></div>
+        <div className="card-head"><h2>隊長</h2></div>
         <div className="card-body stack">
           {officers.length === 0 && <div><span className="badge pending">尚未設定隊長</span></div>}
           {officers.map((o) => (
             <div key={o.role}>{ROLE_LABEL[o.role]}：<b>{o.label}</b> {!o.reachable && <span className="badge error">收不到 LINE 通知</span>}</div>
           ))}
-          <div>主店：{[profile.venue_name, profile.venue_address].filter(Boolean).join("・") || <span className="faint">未填寫</span>}</div>
         </div>
       </section>
 
@@ -127,6 +168,33 @@ export default async function SystemTeamPage({ params, searchParams }: { params:
             </form>
           ) : (
             <span className="muted">這個隊伍還沒在主控台設定 Channel Access Token。</span>
+          )}
+        </div>
+      </section>
+
+      <section className="card danger-zone">
+        <div className="card-head">
+          <div>
+            <h2>{team.disabled_at ? "恢復隊伍" : "刪除隊伍（停用）"}</h2>
+            <p>
+              {team.disabled_at
+                ? "恢復後可以用原本的帳號密碼登入，隊員、聯賽與 LINE 設定都和停用前相同。停用期間已改申請別隊的隊員不會回來。"
+                : "刪除就是停用：隊伍不能登入、官方帳號不回覆也不發通知、玩家選隊時看不到，待確認的入隊申請會婉拒。隊員與歷史賽事都保留，之後可以恢復。"}
+            </p>
+          </div>
+        </div>
+        {!team.disabled_at && unfinished > 0 && (
+          <div className="card-body">
+            <div className="alert warn"><span>這一隊在開賽中的聯賽還有 {unfinished} 場未完成。賽程已固定，停用後這些賽事會留在賽程上但無法進行，聯賽需要由你手動完賽。</span></div>
+          </div>
+        )}
+        <div className="card-foot">
+          {team.disabled_at ? (
+            <form action={enableTeamAction.bind(null, team.id)}><button type="submit" className="primary">恢復隊伍</button></form>
+          ) : (
+            <form action={disableTeamAction.bind(null, team.id)}>
+              <ConfirmButton className="danger" message={`確定要停用「${team.name}」嗎？${unfinished > 0 ? `還有 ${unfinished} 場未完成的賽事將無法進行。` : ""}該隊會立即被登出，之後可以恢復。`}>停用隊伍</ConfirmButton>
+            </form>
           )}
         </div>
       </section>

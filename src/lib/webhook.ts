@@ -18,6 +18,9 @@ export async function handleWebhook(request: Request, teamId: string): Promise<R
     return new Response("invalid signature", { status: 401 });
   }
 
+  // 停用的隊伍：照常回 200（LINE 不會重送），但不處理也不回覆。
+  if (team.disabled_at) return new Response("ok");
+
   const { events = [] } = JSON.parse(rawBody) as { events?: LineEvent[] };
   for (const event of events) {
     try {

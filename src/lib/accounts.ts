@@ -24,6 +24,8 @@ export type Application = {
   account_id: string;
   team_id: string;
   team_name: string;
+  /** 這一隊已被系統管理員停用：已核准的隊員可以直接改申請別隊。 */
+  team_disabled: boolean;
   status: ApplicationStatus;
   player_id: string | null;
   /** 已在主隊官方帳號完成綁定。 */
@@ -65,7 +67,7 @@ export async function setAccountFollowed(lineUserId: string, followed: boolean):
 }
 
 const applicationFields = () => sql`
-  a.id, a.account_id, a.team_id, t.name AS team_name, a.status, a.player_id,
+  a.id, a.account_id, a.team_id, t.name AS team_name, (t.disabled_at IS NOT NULL) AS team_disabled, a.status, a.player_id,
   (p.line_user_id IS NOT NULL) AS bound, a.requested_at, a.decided_at`;
 
 /** 目前的申請：待確認或已核准那一筆；沒有的話是最近一筆（讓玩家看到被婉拒或被移出）。 */
@@ -78,12 +80,17 @@ export async function currentApplication(accountId: string): Promise<Application
   return app ?? null;
 }
 
+/** 還占用主隊名額：待確認，或已加入一個沒有停用的隊伍。 */
+export function hasActiveTeam(app: Application | null): app is Application & { status: "pending" | "approved" } {
+  return app?.status === "pending" || (app?.status === "approved" && !app.team_disabled);
+}
+
 export type TeamChoice = { id: string; name: string; members: number };
 
 export function listTeamChoices() {
   return sql<TeamChoice[]>`
     SELECT t.id, t.name, (SELECT count(*)::int FROM players p WHERE p.team_id = t.id AND p.line_user_id IS NOT NULL) AS members
-    FROM teams t ORDER BY t.id`;
+    FROM teams t WHERE t.disabled_at IS NULL ORDER BY t.id`;
 }
 
 export type ApplyResult =
@@ -94,16 +101,20 @@ export type ApplyResult =
 export async function applyToTeam(accountId: string, teamId: string): Promise<ApplyResult> {
   if (!/^\d+$/.test(teamId)) return { kind: "team_not_found" };
   const active = await currentApplication(accountId);
-  if (active && (active.status === "pending" || active.status === "approved")) return { kind: "has_active", application: active };
+  if (hasActiveTeam(active)) return { kind: "has_active", application: active };
+  const open = await sql`SELECT 1 FROM teams WHERE id = ${teamId} AND disabled_at IS NULL`;
+  if (open.length === 0) return { kind: "team_not_found" };
+  // 原本的主隊已停用：改申請別隊時才離開，隊伍恢復前沒有換隊的人不受影響。
+  if (active?.status === "approved" && active.player_id) await removeFromTeam(active.team_id, active.player_id);
   const inserted = await sql<{ id: string }[]>`
     INSERT INTO team_applications (account_id, team_id)
-    SELECT ${accountId}, id FROM teams WHERE id = ${teamId}
+    SELECT ${accountId}, id FROM teams WHERE id = ${teamId} AND disabled_at IS NULL
     ON CONFLICT DO NOTHING
     RETURNING id`;
   const application = await currentApplication(accountId);
   if (inserted.length === 0) {
     // 唯一索引擋下：同時按了兩次，或同時申請了別隊。
-    if (application && (application.status === "pending" || application.status === "approved")) return { kind: "has_active", application };
+    if (hasActiveTeam(application)) return { kind: "has_active", application };
     return { kind: "team_not_found" };
   }
   return { kind: "applied", application: application! };
@@ -326,6 +337,7 @@ export type TeamOverview = {
   id: string;
   name: string;
   login: string;
+  disabled_at: Date | null;
   created_at: Date;
   members: number;
   bound: number;
@@ -336,13 +348,13 @@ export type TeamOverview = {
 
 export function listTeamOverview() {
   return sql<TeamOverview[]>`
-    SELECT t.id, t.name, t.login, t.created_at,
+    SELECT t.id, t.name, t.login, t.disabled_at, t.created_at,
       (SELECT count(*)::int FROM players p WHERE p.team_id = t.id) AS members,
       (SELECT count(*)::int FROM players p WHERE p.team_id = t.id AND p.line_user_id IS NOT NULL) AS bound,
       (SELECT count(*)::int FROM team_applications a WHERE a.team_id = t.id AND a.status = 'pending') AS pending_applications,
       (SELECT count(*)::int FROM races r WHERE r.team_id = t.id AND r.active) AS races,
       (t.line_secret_enc IS NOT NULL AND t.line_token_enc IS NOT NULL) AS line_configured
-    FROM teams t ORDER BY t.id`;
+    FROM teams t ORDER BY (t.disabled_at IS NOT NULL), t.id`;
 }
 
 export type SystemApplication = TeamApplication;

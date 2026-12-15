@@ -1,7 +1,8 @@
 import { sql } from "./db";
 import { decryptSecret, encryptSecret, hashPassword, verifyPassword } from "./secrets";
 
-export type Team = { id: string; name: string; login: string };
+/** disabled_at：系統管理員停用的時間，NULL 表示正常。停用的影響見 team-admin.ts。 */
+export type Team = { id: string; name: string; login: string; disabled_at: Date | null };
 
 /** 推播與回覆時使用的 LINE Channel。本機模擬模式下 token 可以是 null。 */
 export type LineChannel = { teamId: string; secret: string | null; token: string | null; webhookUrl: string | null };
@@ -21,6 +22,10 @@ export function validateTeamName(name: string): string | null {
   return null;
 }
 
+export function validateLogin(login: string): string | null {
+  return LOGIN_PATTERN.test(login) ? null : "帳號需為 3～32 個英數字（可含 _ . -），且以英數字開頭";
+}
+
 export function validatePassword(password: string): string | null {
   if (password.length < PASSWORD_MIN) return `密碼至少 ${PASSWORD_MIN} 個字元`;
   if (password.length > 128) return "密碼太長";
@@ -29,19 +34,19 @@ export function validatePassword(password: string): string | null {
 
 export async function getTeam(id: string): Promise<Team | null> {
   if (!/^\d+$/.test(id)) return null;
-  const [team] = await sql<Team[]>`SELECT id, name, login FROM teams WHERE id = ${id}`;
+  const [team] = await sql<Team[]>`SELECT id, name, login, disabled_at FROM teams WHERE id = ${id}`;
   return team ?? null;
 }
 
-/** 給 Bot 的「其他隊伍」與登入頁使用。 */
+/** 使用中的隊伍（不含停用）。給 Bot 的「其他隊伍」使用。 */
 export function listTeams() {
-  return sql<Team[]>`SELECT id, name, login FROM teams ORDER BY id`;
+  return sql<Team[]>`SELECT id, name, login, disabled_at FROM teams WHERE disabled_at IS NULL ORDER BY id`;
 }
 
-/** 驗證帳號密碼。升級前的隊伍沒有密碼雜湊，首次登入用 ADMIN_PASSWORD，成功後改存雜湊。 */
+/** 驗證帳號密碼；停用的隊伍也會通過，由呼叫端檢查 disabled_at。升級前的隊伍沒有密碼雜湊，首次登入用 ADMIN_PASSWORD，成功後改存雜湊。 */
 export async function verifyLogin(login: string, password: string): Promise<(Team & { password_hash: string }) | null> {
   const [team] = await sql<(Team & { password_hash: string | null })[]>`
-    SELECT id, name, login, password_hash FROM teams WHERE login = ${normalizeLogin(login)}`;
+    SELECT id, name, login, disabled_at, password_hash FROM teams WHERE login = ${normalizeLogin(login)}`;
   if (!team) {
     // 帳號不存在時也做一次雜湊，回應時間不洩漏帳號是否存在。
     await verifyPassword(password, "scrypt$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
@@ -68,14 +73,14 @@ export async function createTeam(name: string, rawLogin: string, password: strin
   const login = normalizeLogin(rawLogin);
   const error =
     validateTeamName(name) ??
-    (LOGIN_PATTERN.test(login) ? null : "帳號需為 3～32 個英數字（可含 _ . -），且以英數字開頭") ??
+    validateLogin(login) ??
     validatePassword(password);
   if (error) return { error };
   const hash = await hashPassword(password);
   const [team] = await sql<Team[]>`
     INSERT INTO teams (name, login, password_hash) VALUES (${name}, ${login}, ${hash})
     ON CONFLICT (login) DO NOTHING
-    RETURNING id, name, login`;
+    RETURNING id, name, login, disabled_at`;
   return team ? { team } : { error: "這個帳號已被使用" };
 }
 

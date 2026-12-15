@@ -1,6 +1,6 @@
 import { playerLabel, sql } from "./db";
 import { isDryRun, pushMessages, type LineMessage } from "./line";
-import { getLineChannel } from "./teams";
+import { getLineChannel, getTeam } from "./teams";
 
 // 隊長、副隊長。沒有設定隊長時，由機器人擁有人（LINE Developers 的 Your user ID）擔任隊長；副隊長可以不指定。
 // 需要隊長處理的通知（入隊申請、雙方排賽、戰績確認）一律由本隊自己的 LINE 官方帳號推播。
@@ -65,6 +65,7 @@ export type OfficerPush = { sent: string[]; failed: string[] };
 /** 透過本隊官方帳號推播給隊長、副隊長。失敗不丟例外，由呼叫端決定怎麼顯示。 */
 export async function pushToOfficers(teamId: string, messages: LineMessage[]): Promise<OfficerPush> {
   const result: OfficerPush = { sent: [], failed: [] };
+  if ((await getTeam(teamId))?.disabled_at) return { sent: [], failed: ["隊伍已停用"] };
   const officers = await listOfficers(teamId);
   if (officers.length === 0) return { sent: [], failed: ["尚未設定隊長"] };
   const channel = await getLineChannel(teamId);
@@ -132,10 +133,16 @@ export async function saveOfficers(teamId: string, input: { captainId: string; v
 export const VENUE_NAME_MAX = 40;
 export const VENUE_ADDRESS_MAX = 120;
 
-export async function saveVenue(teamId: string, name: string, address: string): Promise<string | null> {
+export function validateVenue(name: string, address: string): string | null {
   if (name.length > VENUE_NAME_MAX) return `主店名稱最多 ${VENUE_NAME_MAX} 個字`;
   if (address.length > VENUE_ADDRESS_MAX) return `主店地址最多 ${VENUE_ADDRESS_MAX} 個字`;
   if (/[\r\n\t]/.test(name + address)) return "主店名稱與地址不可換行";
+  return null;
+}
+
+export async function saveVenue(teamId: string, name: string, address: string): Promise<string | null> {
+  const error = validateVenue(name, address);
+  if (error) return error;
   await sql`UPDATE teams SET venue_name = ${name}, venue_address = ${address} WHERE id = ${teamId}`;
   return null;
 }

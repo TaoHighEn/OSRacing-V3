@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { addAward, confirmMatch, recordGame, removeAward, takeScorer, type MatchChange } from "@/lib/match-day";
+import { addAward, confirmMatch, recordGame, removeAward, submitResult, takeScorer, type MatchChange } from "@/lib/match-day";
 import { matchViewer } from "@/lib/match-access";
 import { describeTeamPush, notifyChange } from "@/lib/match-notify";
 import { getMatchBySid } from "@/lib/matches";
@@ -29,22 +29,27 @@ async function run(sid: string, done: string, anchor: string, action: (matchId: 
   }
   const pushes = await notifyChange(change);
   if (change.confirmed) back(sid, "ok", "雙方都已確認，本場已列入歷史賽事");
-  if (change.uploaded) back(sid, "ok", `勝敗已全部登記，戰績已上傳系統管理員，請雙方隊長確認。${describeTeamPush(pushes)}`);
+  if (change.uploaded) back(sid, "ok", `戰績已送出並上傳系統管理員，請雙方隊長確認。${describeTeamPush(pushes)}`);
   back(sid, "ok", pushes.length ? `${done}。${describeTeamPush(pushes)}` : done, anchor);
 }
 
 export async function recordGameAction(sid: string, itemId: string, formData: FormData) {
   const winner = text(formData, "winner");
-  await run(sid, winner ? "已登記勝敗" : "已清除勝敗", `#game-${itemId}`, (id, team) => recordGame(id, team, itemId, winner));
+  await run(sid, winner ? "已暫存勝敗，尚未送出" : "已清除勝敗", `#game-${itemId}`, (id, team) => recordGame(id, team, itemId, winner));
 }
 
 export async function takeScorerAction(sid: string) {
   await run(sid, "已改由本隊登記勝敗", "", takeScorer);
 }
 
+/** revision：浮動視窗裡核對的版本。 */
+export async function submitResultAction(sid: string, revision: number) {
+  await run(sid, "戰績已送出", "", (id, team) => submitResult(id, team, revision));
+}
+
 export async function addAwardAction(sid: string, itemId: string, formData: FormData) {
   await run(sid, "已新增 Award", `#game-${itemId}`, (id, team) =>
-    addAward(id, team, { itemId, playerId: text(formData, "player_id"), code: text(formData, "award"), mark: text(formData, "mark") }),
+    addAward(id, team, { itemId, playerId: text(formData, "player_id"), code: text(formData, "award"), mark: text(formData, "mark"), times: text(formData, "times") }),
   );
 }
 

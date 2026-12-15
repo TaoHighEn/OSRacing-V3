@@ -39,7 +39,7 @@ export type StartCandidate = {
 /** 已參加的隊伍與開賽前的準備狀況。停用的隊伍不會排進賽程。 */
 export async function listStartCandidates(leagueId: string): Promise<StartCandidate[]> {
   const rows = await sql<Omit<StartCandidate, "officers">[]>`
-    SELECT r.id AS race_id, r.team_id, t.name AS team_name, r.active, t.venue_address,
+    SELECT r.id AS race_id, r.team_id, t.name AS team_name, (r.active AND t.disabled_at IS NULL) AS active, t.venue_address,
       (SELECT count(*)::int FROM race_players rp WHERE rp.race_id = r.id) AS members,
       (t.line_token_enc IS NOT NULL AND t.line_secret_enc IS NOT NULL) AS line_configured
     FROM races r JOIN teams t ON t.id = r.team_id
@@ -64,7 +64,8 @@ export async function startLeague(leagueId: string, input: StartInput, rng?: Rng
     const items = await tx`SELECT 1 FROM league_items WHERE league_id = ${leagueId} LIMIT 1`;
     if (items.length === 0) throw new Error("請先新增比賽項目再開賽");
     const teams = await tx<{ team_id: string }[]>`
-      SELECT team_id FROM races WHERE league_id = ${leagueId} AND active ORDER BY team_id`;
+      SELECT r.team_id FROM races r JOIN teams t ON t.id = r.team_id
+      WHERE r.league_id = ${leagueId} AND r.active AND t.disabled_at IS NULL ORDER BY r.team_id`;
     const rounds = generateRounds(input.format, teams.map((t) => t.team_id), rng);
     const dates = matchDates(league.weekdays, input.startDate, rounds.length, input.skipDates);
 

@@ -11,10 +11,12 @@ export function validateName(value: string, label: string, required: boolean): s
   return null;
 }
 
+/** 這個 LINE 使用者在該隊的成員資料。停用的隊伍一律回傳 null，LINE 與 API 都不能操作。 */
 export async function findPlayerByLineUser(teamId: string, lineUserId: string): Promise<Player | null> {
   const [player] = await sql<Player[]>`
     SELECT id, team_id, name, nickname, note, level, line_user_id, line_display_name, line_followed, registered_at
-    FROM players WHERE team_id = ${teamId} AND line_user_id = ${lineUserId}`;
+    FROM players WHERE team_id = ${teamId} AND line_user_id = ${lineUserId}
+      AND EXISTS (SELECT 1 FROM teams t WHERE t.id = team_id AND t.disabled_at IS NULL)`;
   return player ?? null;
 }
 

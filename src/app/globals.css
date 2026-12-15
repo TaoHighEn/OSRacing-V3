@@ -472,9 +472,18 @@ table.table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 .award-player + .award-player { border-top: 1px solid var(--border); padding-top: 12px; }
 .award-player > .row { margin-bottom: 6px; }
 .award-tag { min-height: 28px; padding: 2px 10px; border-radius: 999px; background: var(--brand-50); border-color: transparent; color: var(--brand); font-size: 0.8rem; }
-.award-form { display: flex; gap: 8px; }
-.award-form select { flex: 1 1 auto; min-width: 0; }
-.award-form input[type="number"] { width: 84px; flex: none; }
+.award-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.award-form select { flex: 1 1 140px; min-width: 0; }
+.award-form label { display: flex; align-items: center; gap: 6px; flex: none; font-size: 0.85rem; color: var(--muted); }
+.award-form input[type="number"] { width: 72px; flex: none; }
+.modal { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: 20px; border: 0; border-radius: 16px; background: #fff; color: inherit; box-shadow: 0 24px 64px rgb(0 0 0 / 0.3); overflow: hidden; }
+.modal[open] { display: flex; flex-direction: column; gap: 12px; }
+.modal::backdrop { background: rgb(13 20 16 / 0.6); }
+.modal-body { overflow-y: auto; min-height: 0; }
+.modal-body .scoreline { display: flex; align-items: center; gap: 14px; justify-content: center; padding: 4px 0 12px; font-size: 1.15rem; font-weight: 700; }
+.modal-foot { display: flex; gap: 10px; }
+.modal-foot button { flex: 1; min-height: 44px; }
+.result-row { padding: 10px 0; border-top: 1px solid var(--border); }
 .option { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 12px; cursor: pointer; }
 .option:has(input:checked) { border-color: var(--brand); background: var(--brand-50); }
 .option input { margin-top: 5px; accent-color: var(--brand); }

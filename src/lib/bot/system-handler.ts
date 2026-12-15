@@ -3,6 +3,7 @@ import {
   cancelApplication,
   currentApplication,
   findAccount,
+  hasActiveTeam,
   listAllApplications,
   listTeamChoices,
   listTeamOverview,
@@ -67,7 +68,7 @@ async function showStatus(userId: string): Promise<LineMessage[]> {
   const account = await findAccount(userId);
   if (!account) return R.needRegister();
   const app = await currentApplication(account.id);
-  const basicId = app?.status === "approved" && !app.bound ? await teamBasicId(app.team_id) : null;
+  const basicId = app?.status === "approved" && !app.bound && !app.team_disabled ? await teamBasicId(app.team_id) : null;
   return [R.status(app, basicId)];
 }
 
@@ -75,7 +76,7 @@ async function showTeams(userId: string): Promise<LineMessage[]> {
   const account = await findAccount(userId);
   if (!account) return R.needRegister();
   const app = await currentApplication(account.id);
-  if (app && (app.status === "pending" || app.status === "approved")) return [R.applyResult({ kind: "has_active", application: app })];
+  if (hasActiveTeam(app)) return [R.applyResult({ kind: "has_active", application: app })];
   return [R.teamList(await listTeamChoices())];
 }
 
@@ -100,7 +101,7 @@ async function continueRegister(channel: LineChannel, userId: string, session: S
   const { account, created } = await registerAccount(userId, session.name, nickname, profile?.displayName ?? "");
   await clearSession("register", userId);
   const app = await currentApplication(account.id);
-  return [R.registered(account, created, app?.status === "pending" || app?.status === "approved")];
+  return [R.registered(account, created, hasActiveTeam(app))];
 }
 
 async function apply(userId: string, teamId: string): Promise<LineMessage[]> {
@@ -207,7 +208,7 @@ async function adminPending(): Promise<LineMessage> {
 }
 
 async function adminTeams(): Promise<LineMessage> {
-  const teams = await listTeamOverview();
+  const teams = (await listTeamOverview()).filter((t) => !t.disabled_at);
   const lines = teams.map((t) => `・${t.name}：${t.bound} 位隊員${t.pending_applications ? `，${t.pending_applications} 筆待確認` : ""}${t.line_configured ? "" : "（LINE 未設定）"}`);
   return R.adminText(`🏠 隊伍狀況（${teams.length}）\n${lines.join("\n")}`);
 }

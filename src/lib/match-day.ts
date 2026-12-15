@@ -1,12 +1,13 @@
 import type { TransactionSql } from "postgres";
 import { sql } from "./db";
 import { getLineup, getLineupEvent } from "./leagues";
-import type { MatchStatus } from "./matches";
+import { AWARD_TIMES_MAX, type MatchStatus } from "./matches";
 
 // 當日賽事的所有異動。每個操作都走 withMatch()：鎖住這場賽事、檢查身分與狀態，再執行。
 //
-// 狀態：scheduled 等待兩隊排賽 → ready 比賽中 → review 勝敗已填滿並上傳 → confirmed 雙方同意，列入歷史賽事。
-// 戰績在 review 時仍可更正，但已確認的一方要重新確認；confirmed 之後不能再改。
+// 狀態：scheduled 等待兩隊排賽 → ready 比賽中 → review 戰績已送出 → confirmed 雙方同意，列入歷史賽事。
+// 比賽中登記的勝敗與 Award 只是暫存，負責登記的隊長核對後按「送出戰績」才進入 review 並通知雙方。
+// review 時仍可更正：改 Award，已確認的一方要重新確認；改勝敗則退回 ready，要重新送出。confirmed 之後不能再改。
 //
 // 操作本身不發通知，只回傳發生了什麼事（MatchChange），由 match-notify.ts 推播。
 
@@ -14,7 +15,7 @@ export type MatchChange = {
   matchId: string;
   /** 兩隊排賽剛交換完成。 */
   exchanged: boolean;
-  /** 勝敗剛填滿，戰績上傳到系統管理員並請雙方確認。 */
+  /** 戰績剛送出：上傳到系統管理員並請雙方確認。 */
   uploaded: boolean;
   /** 已經確認、但因戰績變更需要重新確認的隊伍。 */
   voided: string[];
@@ -117,20 +118,31 @@ export async function returnLineup(matchId: string, teamId: string): Promise<Mat
 
 // ---- 勝敗與 Award --------------------------------------------------------------
 
-/** 戰績變更後：版本加一、清掉已有的確認，並依勝敗是否填滿決定狀態。 */
-async function afterRecordChange(tx: TransactionSql, match: LockedMatch, change: MatchChange): Promise<void> {
+/** 戰績變更後：版本加一、清掉已有的確認。reopen：退回比賽中，要重新送出。 */
+async function afterRecordChange(tx: TransactionSql, match: LockedMatch, change: MatchChange, reopen = false): Promise<void> {
   const voided = await tx<{ team_id: string }[]>`
     DELETE FROM match_confirmations WHERE match_id = ${match.id} RETURNING team_id`;
-  const [{ complete }] = await tx<{ complete: boolean }[]>`
-    SELECT NOT EXISTS (
+  await tx`UPDATE league_matches SET revision = revision + 1 WHERE id = ${match.id}`;
+  if (reopen && match.status === "review") {
+    // 重新送出時會再通知雙方，這裡不另外通知。
+    await tx`UPDATE league_matches SET status = 'ready', submitted_at = NULL WHERE id = ${match.id}`;
+  } else {
+    change.voided = voided.map((v) => v.team_id);
+  }
+}
+
+/** 送出戰績：只有負責登記的那一隊可以送，勝敗要全部填完。revision 是浮動視窗裡核對的版本。 */
+export async function submitResult(matchId: string, teamId: string, revision: number): Promise<MatchChange> {
+  return withMatch(matchId, teamId, ["ready"], async (tx, match, change) => {
+    if (match.scorer_team_id !== teamId) throw new Error("目前由對方隊長登記勝敗，請由對方送出，或先按「改由本隊登記」");
+    if (match.revision !== revision) throw new Error("戰績剛剛有變更，請重新核對後再送出");
+    const missing = await tx`
       SELECT 1 FROM league_items i WHERE i.league_id = ${match.league_id}
-        AND NOT EXISTS (SELECT 1 FROM match_games g WHERE g.match_id = ${match.id} AND g.item_id = i.id)) AS complete`;
-  await tx`
-    UPDATE league_matches SET revision = revision + 1, status = ${complete ? "review" : "ready"},
-      submitted_at = ${complete ? sql`COALESCE(submitted_at, now())` : null}
-    WHERE id = ${match.id}`;
-  change.uploaded = complete && match.status === "ready";
-  if (complete) change.voided = voided.map((v) => v.team_id);
+        AND NOT EXISTS (SELECT 1 FROM match_games g WHERE g.match_id = ${match.id} AND g.item_id = i.id)`;
+    if (missing.length > 0) throw new Error(`還有 ${missing.length} 局沒有登記勝敗，不能送出`);
+    await tx`UPDATE league_matches SET status = 'review', submitted_at = now() WHERE id = ${match.id}`;
+    change.uploaded = true;
+  });
 }
 
 /** 登記一局的勝隊；winnerId 為空字串表示清除。只有負責登記的那一隊可以操作。 */
@@ -151,7 +163,7 @@ export async function recordGame(matchId: string, teamId: string, itemId: string
     } else {
       await tx`DELETE FROM match_games WHERE match_id = ${match.id} AND item_id = ${itemId}`;
     }
-    await afterRecordChange(tx, match, change);
+    await afterRecordChange(tx, match, change, true);
   });
 }
 
@@ -162,19 +174,21 @@ export async function takeScorer(matchId: string, teamId: string): Promise<Match
   });
 }
 
-export type AwardInput = { itemId: string; playerId: string; code: string; mark: string };
+export type AwardInput = { itemId: string; playerId: string; code: string; mark: string; times: string };
 
-/** 新增自己隊員的 Award。只能選這一局有上場的人；MARK 必須是 5～9。 */
+/** 新增自己隊員的 Award。只能選這一局有上場的人；MARK 必須是 5～9；OFF 以外的項目要填次數 1～10。 */
 export async function addAward(matchId: string, teamId: string, input: AwardInput): Promise<MatchChange> {
   requireIds(input.itemId, input.playerId);
   return withMatch(matchId, teamId, ["ready", "review"], async (tx, match, change) => {
-    const [type] = await tx<{ needs_value: boolean }[]>`SELECT needs_value FROM award_types WHERE code = ${input.code}`;
+    const [type] = await tx<{ needs_value: boolean; has_count: boolean }[]>`SELECT needs_value, has_count FROM award_types WHERE code = ${input.code}`;
     if (!type) throw new Error("請選擇 Award 項目");
     if (type.needs_value && !/^[5-9]$/.test(input.mark)) throw new Error(`${input.code} 請輸入 5、6、7、8 或 9`);
     const mark = type.needs_value ? Number(input.mark) : null;
+    if (type.has_count && !/^([1-9]|10)$/.test(input.times)) throw new Error(`${input.code} 的次數請輸入 1～${AWARD_TIMES_MAX}`);
+    const times = type.has_count ? Number(input.times) : 1;
     const inserted = await tx`
-      INSERT INTO match_awards (match_id, team_id, item_id, player_id, player_label, award_code, mark_value)
-      SELECT lp.match_id, lp.team_id, lp.item_id, lp.player_id, lp.player_label, ${input.code}, ${mark}::smallint
+      INSERT INTO match_awards (match_id, team_id, item_id, player_id, player_label, award_code, mark_value, times)
+      SELECT lp.match_id, lp.team_id, lp.item_id, lp.player_id, lp.player_label, ${input.code}, ${mark}::smallint, ${times}::smallint
       FROM match_lineup_players lp
       WHERE lp.match_id = ${match.id} AND lp.team_id = ${teamId} AND lp.item_id = ${input.itemId} AND lp.player_id = ${input.playerId}
       LIMIT 1

@@ -109,7 +109,7 @@ export async function getMatchBySid(sid: string): Promise<Match | null> {
 // ---- 單場明細（排賽、勝敗、Award、確認） -----------------------------------------
 
 export type MatchPlayer = { team_id: string; item_id: string; slot: number; player_id: string | null; label: string };
-export type MatchAward = { id: string; team_id: string; item_id: string; player_id: string | null; label: string; award_code: string; mark_value: number | null };
+export type MatchAward = { id: string; team_id: string; item_id: string; player_id: string | null; label: string; award_code: string; mark_value: number | null; times: number };
 
 export type MatchGame = {
   item_id: string;
@@ -137,7 +137,7 @@ export async function getMatchDetail(match: Match, viewer: string | "all" | null
       WHERE lp.match_id = ${match.id} ORDER BY lp.item_id, lp.slot`,
     sql<{ item_id: string; winner_team_id: string }[]>`SELECT item_id, winner_team_id FROM match_games WHERE match_id = ${match.id}`,
     sql<MatchAward[]>`
-      SELECT a.id, a.team_id, a.item_id, a.player_id, COALESCE(player_label(p.name, p.nickname), a.player_label) AS label, a.award_code, a.mark_value
+      SELECT a.id, a.team_id, a.item_id, a.player_id, COALESCE(player_label(p.name, p.nickname), a.player_label) AS label, a.award_code, a.mark_value, a.times
       FROM match_awards a LEFT JOIN players p ON p.id = a.player_id
       WHERE a.match_id = ${match.id} ORDER BY a.id`,
     sql<{ team_id: string }[]>`SELECT team_id FROM match_confirmations WHERE match_id = ${match.id}`,
@@ -162,7 +162,10 @@ export function isParticipant(match: Pick<Match, "home_team_id" | "away_team_id"
   return teamId === match.home_team_id || teamId === match.away_team_id;
 }
 
-/** 範例：HAT、MARK 7 */
+/** 一筆 Award 最多可填的次數。 */
+export const AWARD_TIMES_MAX = 10;
+
+/** 範例：HAT、MARK 7（不含次數） */
 export function awardLabel(award: Pick<MatchAward, "award_code" | "mark_value">): string {
   return award.mark_value === null ? award.award_code : `${award.award_code} ${award.mark_value}`;
 }
@@ -172,7 +175,7 @@ export function summarizeAwards(awards: MatchAward[], teamId: string): { label: 
   const people = new Map<string, Map<string, number>>();
   for (const award of awards.filter((a) => a.team_id === teamId)) {
     const counts = people.get(award.label) ?? new Map<string, number>();
-    counts.set(awardLabel(award), (counts.get(awardLabel(award)) ?? 0) + 1);
+    counts.set(awardLabel(award), (counts.get(awardLabel(award)) ?? 0) + award.times);
     people.set(award.label, counts);
   }
   return [...people].map(([label, counts]) => ({
@@ -181,9 +184,9 @@ export function summarizeAwards(awards: MatchAward[], teamId: string): { label: 
   }));
 }
 
-export type AwardType = { code: string; needs_value: boolean };
+export type AwardType = { code: string; needs_value: boolean; has_count: boolean };
 export function listAwardTypes() {
-  return sql<AwardType[]>`SELECT code, needs_value FROM award_types ORDER BY position`;
+  return sql<AwardType[]>`SELECT code, needs_value, has_count FROM award_types ORDER BY position`;
 }
 
 export function formatLabel(format: keyof typeof SCHEDULERS | null): string {

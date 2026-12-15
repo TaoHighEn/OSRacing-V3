@@ -15,12 +15,13 @@ const eventColumns = () => sql`
 /** 某隊參加的聯賽，加上其中一場對戰。 */
 type RaceMatch = Race & { match_id: string; match_date: string };
 
-/** 開賽中的聯賽裡各隊的賽程（一隊一列）。場次一律由賽程產生，不再依每週比賽日推算。 */
+/** 開賽中的聯賽裡各隊的賽程（一隊一列，不含停用的隊伍）。場次一律由賽程產生，不再依每週比賽日推算。 */
 function raceMatches(where: ReturnType<typeof sql>) {
   return sql<RaceMatch[]>`
     SELECT r.id, r.team_id, r.league_id, r.notify_time, r.name, r.weekdays, r.start_time, r.signup_deadline, r.note, r.active,
            m.id AS match_id, d.match_date::text AS match_date
     FROM races r
+    JOIN teams t ON t.id = r.team_id AND t.disabled_at IS NULL
     JOIN leagues l ON l.id = r.league_id AND l.status = 'active'
     JOIN league_rounds d ON d.league_id = l.id
     JOIN league_matches m ON m.round_id = d.id AND r.team_id IN (m.home_team_id, m.away_team_id)

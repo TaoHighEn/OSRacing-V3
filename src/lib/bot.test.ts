@@ -809,12 +809,14 @@ describe("V4：隊長、開賽、排賽交換、當日賽事、歷史賽事", ()
     // 不照順序：先登記第二局
     expect((await v.day.recordGame(match.id, home, doubles.id, C1.id)).uploaded).toBe(false);
 
-    const add = (team: string, itemId: string, playerId: string, code: string, mark = "") =>
-      v.day.addAward(match.id, team, { itemId, playerId, code, mark });
+    const add = (team: string, itemId: string, playerId: string, code: string, mark = "", times = "1") =>
+      v.day.addAward(match.id, team, { itemId, playerId, code, mark, times });
     await add(C1.id, doubles.id, ids.cap1, "LT");
     await add(C1.id, doubles.id, ids.cap1, "LT");
-    await add(C1.id, doubles.id, ids.m1, "MARK", "7");
-    await add(C2.id, single.id, ids.m2, "TON80 OFF");
+    await add(C1.id, doubles.id, ids.m1, "MARK", "7", "10");
+    await add(C2.id, single.id, ids.m2, "TON80 OFF", "", ""); // OFF 不填次數
+    for (const bad of ["", "0", "11", "1.5"]) await expect(add(C1.id, doubles.id, ids.m1, "HAT", "", bad)).rejects.toThrow("次數");
+    await expect(add(C1.id, doubles.id, ids.m1, "MARK", "7", "11")).rejects.toThrow("次數");
     await expect(add(C1.id, doubles.id, ids.m1, "MARK", "4")).rejects.toThrow("5、6、7、8 或 9");
     await expect(add(C1.id, doubles.id, ids.m1, "MARK")).rejects.toThrow("5、6、7、8 或 9");
     await expect(add(C1.id, doubles.id, ids.m1, "XX")).rejects.toThrow("選擇 Award");
@@ -825,16 +827,35 @@ describe("V4：隊長、開賽、排賽交換、當日賽事、歷史賽事", ()
     const detail = await v.mt.getMatchDetail(await reload(), C1.id);
     const game = detail.games.find((g) => g.item_id === doubles.id)!;
     expect(v.mt.summarizeAwards(game.awards, C1.id)).toHaveLength(2); // 兩人各自統計
-    expect(json(v.mt.summarizeAwards(game.awards, C1.id))).toContain("LT");
+    expect(json(v.mt.summarizeAwards(game.awards, C1.id))).toContain("LT ×2");
+    expect(json(v.mt.summarizeAwards(game.awards, C1.id))).toContain("MARK 7 ×10");
+    expect((await v.mt.listAwardTypes()).filter((t) => !t.has_count).map((t) => t.code)).toEqual(["LT OFF", "HT OFF", "TON80 OFF"]);
     await expect(v.day.removeAward(match.id, C2.id, game.awards[0].id)).rejects.toThrow("不是本隊");
   });
 
-  it("勝敗填滿 → 上傳並通知雙方；確認後有變更要重新確認；雙方同意後鎖定", async () => {
+  it("送出戰績才上傳並通知雙方；確認後有變更要重新確認；雙方同意後鎖定", async () => {
     const [single] = items;
     const home = match.home_team_id;
     m.line.simLog().length = 0;
-    const uploaded = await v.day.recordGame(match.id, home, single.id, C2.id);
+    await expect(v.day.submitResult(match.id, home, match.revision)).rejects.toThrow("1 局沒有登記");
+    // 勝敗填滿只是暫存，不會自動上傳或通知
+    const filled = await v.day.recordGame(match.id, home, single.id, C2.id);
+    expect(filled).toMatchObject({ uploaded: false, voided: [] });
+    expect(await v.mn.notifyChange(filled)).toEqual([]);
+    await expect(v.day.submitResult(match.id, home, match.revision)).rejects.toThrow("重新核對");
+    expect(await reload()).toMatchObject({ status: "ready", submitted_at: null });
+    await expect(v.day.submitResult(match.id, match.away_team_id, match.revision)).rejects.toThrow("對方隊長登記");
+    let uploaded = await v.day.submitResult(match.id, home, match.revision);
     expect(uploaded.uploaded).toBe(true);
+    await reload();
+    await expect(v.day.submitResult(match.id, home, match.revision)).rejects.toThrow("等待雙方確認");
+    // 送出後更正勝敗：退回比賽中、清掉確認，要重新送出
+    await v.day.confirmMatch(match.id, C1.id, match.revision);
+    expect(await v.day.recordGame(match.id, home, single.id, C1.id)).toMatchObject({ uploaded: false, voided: [] });
+    expect(await reload()).toMatchObject({ status: "ready", submitted_at: null });
+    expect((await v.mt.getMatchDetail(match, "all")).confirmed_teams).toEqual([]);
+    await v.day.recordGame(match.id, home, single.id, C2.id);
+    uploaded = await v.day.submitResult(match.id, home, (await reload()).revision);
     await v.mn.notifyChange(uploaded);
     for (const user of [CAP1, VICE1, CAP2]) expect(json(pushesTo(user))).toContain("TON80 OFF");
     await reload();
@@ -843,7 +864,7 @@ describe("V4：隊長、開賽、排賽交換、當日賽事、歷史賽事", ()
     const stale = match.revision;
     expect((await v.day.confirmMatch(match.id, C1.id, stale)).confirmed).toBe(false);
     // 對方更正 Award → 已確認的一方要重新確認，並收到通知
-    const changed = await v.day.addAward(match.id, C2.id, { itemId: single.id, playerId: ids.m2, code: "HAT", mark: "" });
+    const changed = await v.day.addAward(match.id, C2.id, { itemId: single.id, playerId: ids.m2, code: "HAT", mark: "", times: "1" });
     expect(changed).toMatchObject({ uploaded: false, voided: [C1.id] });
     m.line.simLog().length = 0;
     await v.mn.notifyChange(changed);
@@ -878,9 +899,111 @@ describe("V4：隊長、開賽、排賽交換、當日賽事、歷史賽事", ()
     }
     await v.day.takeScorer(match.id, match.away_team_id);
     for (const item of items) await v.day.recordGame(match.id, match.away_team_id, item.id, match.away_team_id);
+    await v.day.submitResult(match.id, match.away_team_id, (await reload()).revision);
     await reload();
     await v.day.confirmMatch(match.id, C1.id, match.revision);
     await v.day.confirmMatch(match.id, C2.id, match.revision);
     expect((await v.lg.getLeague(leagueId))?.status).toBe("finished");
+  });
+});
+
+describe("系統管理員管理隊伍：修改、變更密碼、刪除（停用）與恢復", () => {
+  const D1 = "Udis1" + "0".repeat(28);
+  const D2 = "Udis2" + "0".repeat(28);
+  let team: Team;
+  let admin: typeof import("./team-admin");
+  let acc: typeof import("./accounts");
+
+  beforeAll(async () => {
+    admin = await import("./team-admin");
+    acc = await import("./accounts");
+    const created = await m.teams.createTeam("停用測試隊", "distest", "password-d");
+    if ("error" in created) throw new Error(created.error);
+    team = created.team;
+  });
+
+  it("修改隊名、帳號、主店；帳號不可重複；變更密碼後舊密碼失效", async () => {
+    const info = { name: "新隊名", login: "New_Login", venueName: "新店", venueAddress: "新地址" };
+    expect(await admin.updateTeamInfo(team.id, { ...info, login: "team2" })).toContain("已被其他隊伍使用");
+    expect(await admin.updateTeamInfo(team.id, { ...info, login: "a" })).toContain("帳號需為");
+    expect(await admin.updateTeamInfo(team.id, { ...info, name: "" })).toContain("隊伍名稱");
+    expect(await m.teams.getTeam(team.id)).toMatchObject({ name: "停用測試隊", login: "distest" });
+    expect(await admin.updateTeamInfo(team.id, info)).toBeNull();
+    expect(await m.teams.getTeam(team.id)).toMatchObject({ name: "新隊名", login: "new_login", disabled_at: null });
+    await m.teams.changePassword(team.id, "password-x");
+    expect(await m.teams.verifyLogin("new_login", "password-d")).toBeNull();
+    expect(await m.teams.verifyLogin("NEW_LOGIN", "password-x")).toMatchObject({ id: team.id });
+  });
+
+  it("停用後不能登入、不通知、不排入賽程；恢復後照舊；隊員可改申請別隊", async () => {
+    const auth = await import("./auth");
+    const officers = await import("./officers");
+    const lg = await import("./leagues");
+    const life = await import("./league-lifecycle");
+    const headers = await import("next/headers");
+    let cookie: string | undefined;
+    vi.mocked(headers.cookies).mockResolvedValue({
+      get: () => (cookie ? { value: cookie } : undefined),
+      set: (_name: string, value: string) => void (cookie = value),
+    } as never);
+
+    team = (await m.teams.getTeam(team.id))!;
+    await enroll(D1, "停用隊員", "", team);
+    const { account } = await acc.registerAccount(D2, "申請中的人", "", "");
+    await acc.applyToTeam(account.id, team.id);
+    expect(await officers.saveOfficers(team.id, { captainId: (await find(D1, team))!.id, viceId: "", ownerLineUserId: "" })).toBeNull();
+    const leagueId = await lg.createLeague({ name: "停用聯賽", weekdays: [1], startTime: "20:00", note: "" });
+    await lg.addItem(leagueId, { name: "單人", slots: 1 });
+    for (const t of [T1, T2, team]) await lg.joinLeague(t.id, leagueId);
+    await m.db.sql`UPDATE races SET signup_deadline = '19:50' WHERE league_id = ${leagueId} AND team_id = ${team.id}`;
+    expect(await auth.logIn("new_login", "password-x")).toBe("ok");
+    expect(await auth.currentTeam()).toMatchObject({ id: team.id });
+
+    m.line.simLog().length = 0;
+    expect(await admin.disableTeam(team.id)).toEqual({ rejected: 1 });
+    expect(await admin.disableTeam(team.id)).toBeNull();
+    // 待確認的申請被婉拒並通知申請人
+    expect(await acc.currentApplication(account.id)).toMatchObject({ status: "rejected" });
+    expect(json(m.line.simLog().filter((e) => e.userId === D2))).toContain("婉拒");
+    // 既有登入立即失效，也不能再登入
+    expect(await auth.currentTeam()).toBeNull();
+    expect(await auth.logIn("new_login", "password-x")).toBe("disabled");
+    expect(await auth.logIn("new_login", "wrong-pass")).toBe("invalid");
+    expect(await find(D1, team)).toBeNull();
+    expect(await officers.pushToOfficers(team.id, [])).toEqual({ sent: [], failed: ["隊伍已停用"] });
+    // 其他隊伍與玩家都看不到，也不能申請
+    expect((await m.teams.listTeams()).some((t) => t.id === team.id)).toBe(false);
+    expect((await acc.listTeamChoices()).some((t) => t.id === team.id)).toBe(false);
+    expect(await acc.applyToTeam(account.id, team.id)).toEqual({ kind: "team_not_found" });
+    // 停用的隊伍不會卡住聯賽改時間，開賽時也不排入
+    expect(await lg.updateLeague(leagueId, { name: "停用聯賽", weekdays: [1], startTime: "19:00", note: "" })).toBeNull();
+    expect((await life.listStartCandidates(leagueId)).find((c) => c.team_id === team.id)?.active).toBe(false);
+
+    expect(await admin.enableTeam(team.id)).toBe(true);
+    expect(await admin.enableTeam(team.id)).toBe(false);
+    expect(await auth.logIn("new_login", "password-x")).toBe("ok");
+    expect(await find(D1, team)).toMatchObject({ name: "停用隊員" });
+
+    await admin.disableTeam(team.id);
+    expect((await life.startLeague(leagueId, { format: "single", startDate: "2099-01-01", skipDates: [] })).teams).toBe(2);
+    // 申請不存在的隊伍不會離開原隊；改申請別隊成功後才離開
+    const member = (await acc.findAccount(D1))!;
+    expect(await acc.applyToTeam(member.id, "999999")).toEqual({ kind: "team_not_found" });
+    expect(await acc.currentApplication(member.id)).toMatchObject({ status: "approved", team_id: team.id, team_disabled: true });
+    expect(await acc.applyToTeam(member.id, T2.id)).toMatchObject({ kind: "applied" });
+    expect(await acc.currentApplication(member.id)).toMatchObject({ status: "pending", team_id: T2.id });
+  });
+
+  it("已開賽的隊伍停用：不再發通知，也不能開啟賽事排賽，並回報未完成場數", async () => {
+    const [race] = await m.db.sql<{ match_id: string }[]>`
+      SELECT m.id AS match_id FROM league_matches m JOIN league_rounds d ON d.id = m.round_id JOIN races r ON r.league_id = d.league_id
+      WHERE r.team_id = ${T2.id} AND m.home_team_id = ${T2.id} AND d.match_date = ${taipeiToday()} LIMIT 1`;
+    const before = await admin.countUnfinishedMatches(T2.id);
+    expect(before).toBeGreaterThan(0);
+    await admin.disableTeam(T2.id);
+    await expect(m.notify.openMatchEvent(T2.id, race.match_id)).rejects.toThrow();
+    expect(await m.notify.notifyToday(new Date(), T2.id)).toEqual([]);
+    await admin.enableTeam(T2.id);
+    await expect(m.notify.openMatchEvent(T2.id, race.match_id)).resolves.toBeTruthy();
   });
 });

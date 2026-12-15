@@ -17,8 +17,9 @@ import {
   type Match,
   type MatchGame,
 } from "@/lib/matches";
-import { addAwardAction, confirmMatchAction, recordGameAction, removeAwardAction, takeScorerAction } from "./actions";
+import { addAwardAction, confirmMatchAction, recordGameAction, removeAwardAction, submitResultAction, takeScorerAction } from "./actions";
 import { AwardForm } from "./award-form";
+import { SubmitResult } from "./submit-result";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "當日賽事・飛鏢聯賽" };
@@ -59,7 +60,7 @@ function MyAwards({ match, game, teamId, types }: { match: Match; game: MatchGam
               .map((award) => (
                 <form key={award.id} action={removeAwardAction.bind(null, match.sid, game.item_id, award.id)}>
                   <button type="submit" className="award-tag" aria-label={`移除 ${player.label} 的 ${awardLabel(award)}`}>
-                    {awardLabel(award)} <Icon name="x" size={12} />
+                    {awardLabel(award)}{award.times > 1 && ` ×${award.times}`} <Icon name="x" size={12} />
                   </button>
                 </form>
               ))}
@@ -95,6 +96,26 @@ function EditableGame({ match, game, index, teamId, types }: { match: Match; gam
         </>
       )}
     </div>
+  );
+}
+
+/** 浮動視窗裡的簡易結果：比分、每局勝隊、雙方 Award。 */
+function ResultSummary({ match, games }: { match: Match; games: MatchGame[] }) {
+  return (
+    <>
+      <div className="scoreline"><span>{match.home_name}</span><b>{match.home_wins}：{match.away_wins}</b><span>{match.away_name}</span></div>
+      {games.map((game, i) => {
+        const awards = [match.home_team_id, match.away_team_id].flatMap((id) =>
+          summarizeAwards(game.awards, id).map((a) => ({ ...a, key: `${id}-${a.label}`, team: teamName(match, id) })),
+        );
+        return (
+          <div key={game.item_id} className="result-row">
+            <div className="row between"><b>{i + 1}. {game.name}</b><span className="badge yes">勝：{teamName(match, game.winner_team_id)}</span></div>
+            {awards.length === 0 ? <div className="faint">沒有 Award</div> : awards.map((a) => <div key={a.key} className="muted">{a.team} {a.label}：{a.awards}</div>)}
+          </div>
+        );
+      })}
+    </>
   );
 }
 
@@ -166,7 +187,7 @@ export default async function MatchPage({ params, searchParams }: { params: Prom
           <div className="public-card">
             <h2 style={{ marginBottom: 8 }}>請雙方隊長確認戰績</h2>
             <div className="muted">
-              戰績已於 {match.submitted_at && formatInstant(match.submitted_at)} 上傳系統管理員。確認前仍可更正下方內容；有更正時，已確認的一方要重新確認。
+              戰績已於 {match.submitted_at && formatInstant(match.submitted_at)} 上傳系統管理員。確認前仍可更正下方內容：更正 Award，已確認的一方要重新確認；更正勝敗，需要重新送出戰績。
             </div>
             <div className="row" style={{ margin: "12px 0" }}>
               {[match.home_team_id, match.away_team_id].map((id) => (
@@ -205,8 +226,25 @@ export default async function MatchPage({ params, searchParams }: { params: Prom
             {detail.games.map((game, i) => (
               <EditableGame key={game.item_id} match={match} game={game} index={i} teamId={viewer} types={types} />
             ))}
+            {match.status === "ready" && (
+              <div className="public-card">
+                <h2 style={{ marginBottom: 8 }}>送出戰績</h2>
+                {match.scorer_team_id !== viewer ? (
+                  <div className="muted">本隊 Award 登記後會自動儲存。勝敗全部登記完，由 <b>{teamName(match, match.scorer_team_id)}</b> 的隊長送出。</div>
+                ) : done < match.games_total ? (
+                  <div className="muted">目前的內容只是暫存，還有 <b>{match.games_total - done}</b> 局沒有登記勝敗，全部登記完才能送出。</div>
+                ) : (
+                  <>
+                    <div className="muted" style={{ marginBottom: 12 }}>勝敗已全部登記，目前只是暫存。確認雙方的 Award 也都填好後再送出。</div>
+                    <SubmitResult action={submitResultAction.bind(null, sid, match.revision)}>
+                      <ResultSummary match={match} games={detail.games} />
+                    </SubmitResult>
+                  </>
+                )}
+              </div>
+            )}
             <p className="footnote">
-              不用照順序登記。全部勝敗填滿後，會自動上傳系統管理員並請雙方確認。
+              不用照順序登記，送出前都可以更正。
               <br /><Link href={`/match/${sid}`}>重新整理</Link>可看到對方剛登記的內容。
             </p>
           </>

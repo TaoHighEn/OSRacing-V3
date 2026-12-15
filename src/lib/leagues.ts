@@ -64,7 +64,7 @@ export async function listItems(leagueId: string): Promise<LeagueItem[]> {
 
 export async function listLeagueTeams(leagueId: string): Promise<{ race_id: string; team_id: string; team_name: string; active: boolean }[]> {
   return sql`
-    SELECT r.id AS race_id, r.team_id, t.name AS team_name, r.active
+    SELECT r.id AS race_id, r.team_id, t.name AS team_name, (r.active AND t.disabled_at IS NULL) AS active
     FROM races r JOIN teams t ON t.id = r.team_id
     WHERE r.league_id = ${leagueId} ORDER BY t.id`;
 }
@@ -107,10 +107,15 @@ export async function updateLeague(leagueId: string, input: LeagueInput): Promis
   if (started.length > 0) return null;
   const teams = await sql<{ team_name: string; signup_deadline: string | null }[]>`
     SELECT t.name AS team_name, r.signup_deadline FROM races r JOIN teams t ON t.id = r.team_id
-    WHERE r.league_id = ${leagueId} AND r.signup_deadline IS NOT NULL AND r.signup_deadline > ${input.startTime}`;
+    WHERE r.league_id = ${leagueId} AND r.signup_deadline IS NOT NULL AND r.signup_deadline > ${input.startTime}
+      AND t.disabled_at IS NULL`;
   if (teams.length > 0) {
     return `${teams.map((t) => `${t.team_name}（截止 ${t.signup_deadline}）`).join("、")} 的登記截止時間晚於新的開賽時間 ${input.startTime}，請該隊先調整`;
   }
+  // 停用的隊伍無法自行調整：太晚的截止時間改回預設（開賽時間）。
+  await sql`
+    UPDATE races r SET signup_deadline = NULL FROM teams t
+    WHERE t.id = r.team_id AND t.disabled_at IS NOT NULL AND r.league_id = ${leagueId} AND r.signup_deadline > ${input.startTime}`;
   await sql`
     UPDATE leagues SET name = ${input.name}, weekdays = ${input.weekdays}, start_time = ${input.startTime}, note = ${input.note}
     WHERE id = ${leagueId} AND status = 'pending'`;

@@ -42,11 +42,12 @@ async function setSession(teamId: string, passwordHash: string): Promise<void> {
   });
 }
 
-export async function logIn(login: string, password: string): Promise<boolean> {
+export async function logIn(login: string, password: string): Promise<"ok" | "invalid" | "disabled"> {
   const team = await verifyLogin(login, password);
-  if (!team) return false;
+  if (!team) return "invalid";
+  if (team.disabled_at) return "disabled";
   await setSession(team.id, team.password_hash);
-  return true;
+  return "ok";
 }
 
 /** 註冊或改密碼之後重新簽發登入。 */
@@ -59,14 +60,15 @@ export async function logOut(): Promise<void> {
   (await cookies()).delete(COOKIE);
 }
 
-/** 目前登入的隊伍，未登入回傳 null。 */
+/** 目前登入的隊伍；未登入或隊伍已停用回傳 null。 */
 export async function currentTeam(): Promise<Team | null> {
   const value = (await cookies()).get(COOKIE)?.value;
   const teamId = parseSessionTeam(value);
   if (!teamId) return null;
   const hash = await getPasswordHash(teamId);
   if (!hash || !isValidSession(value, hash)) return null;
-  return getTeam(teamId);
+  const team = await getTeam(teamId);
+  return team?.disabled_at ? null : team;
 }
 
 /**

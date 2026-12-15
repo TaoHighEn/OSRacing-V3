@@ -82,7 +82,7 @@ export function lineupsExchanged(match: Match, detail: MatchDetail, url: string)
           row(match.home_name, names(game, match.home_team_id)),
           row(match.away_name, names(game, match.away_team_id)),
         ]),
-        t("勝敗場由一位隊長登記即可（預設主隊，可在頁面改由客隊登記），Award 由雙方各自登記自己的隊員。", {
+        t("勝敗場由一位隊長登記即可（預設主隊，可在頁面改由客隊登記），全部填完按「送出戰績」；Award 由雙方各自登記自己的隊員。", {
           color: C.muted,
           size: "xs",
           margin: "lg",
@@ -93,7 +93,7 @@ export function lineupsExchanged(match: Match, detail: MatchDetail, url: string)
   );
 }
 
-/** 勝敗填滿、戰績上傳後，請雙方隊長檢視明細並確認。changed：確認後又有變更。 */
+/** 隊長送出戰績後，請雙方隊長檢視明細並確認。changed：確認後又有變更。 */
 export function resultUploaded(match: Match, detail: MatchDetail, url: string, changed: boolean): LineMessage {
   return flex(
     `${changed ? "⚠️ 戰績有變更，請重新確認" : "🏁 戰績已上傳，請確認"}：${match.home_name} ${match.home_wins}：${match.away_wins} ${match.away_name}`,

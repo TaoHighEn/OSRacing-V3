@@ -34,7 +34,8 @@ import {
   updateLeague,
 } from "@/lib/leagues";
 import { applyRichMenu, ensureSystemRichMenu, hideAdminMenu } from "@/lib/richmenu";
-import { getLineChannel, getTeam } from "@/lib/teams";
+import { disableTeam, enableTeam, updateTeamInfo } from "@/lib/team-admin";
+import { changePassword, getLineChannel, getTeam, validatePassword, type Team } from "@/lib/teams";
 import { webhookUrlFor } from "@/lib/urls";
 
 const SETTINGS = "/system/settings";
@@ -140,6 +141,52 @@ export async function rotateAdminCodeAction() {
   await requireSystemAdmin();
   const code = await rotateAdminBindCode();
   back(SETTINGS, "ok", `已產生新的管理員綁定碼 ${code}，舊的綁定碼失效（已登記的管理員不受影響）`);
+}
+
+// ---- 隊伍管理 ----
+
+const teamPath = (teamId: string) => `/system/teams/${teamId}`;
+
+async function requireTeam(teamId: string): Promise<Team> {
+  await requireSystemAdmin();
+  return (await getTeam(teamId)) ?? back("/system", "error", "找不到隊伍");
+}
+
+export async function updateTeamAction(teamId: string, formData: FormData) {
+  const team = await requireTeam(teamId);
+  const error = await updateTeamInfo(team.id, {
+    name: text(formData, "name"),
+    login: text(formData, "login"),
+    venueName: text(formData, "venue_name"),
+    venueAddress: text(formData, "venue_address"),
+  });
+  if (error) back(teamPath(team.id), "error", error);
+  back(teamPath(team.id), "ok", "隊伍資料已更新");
+}
+
+/** 不需要舊密碼。改完後該隊所有裝置都要重新登入。 */
+export async function resetTeamPasswordAction(teamId: string, formData: FormData) {
+  const team = await requireTeam(teamId);
+  const password = String(formData.get("password") ?? "");
+  const error = validatePassword(password) ?? (password === String(formData.get("confirm") ?? "") ? null : "兩次輸入的新密碼不一致");
+  if (error) back(teamPath(team.id), "error", error);
+  await changePassword(team.id, password);
+  back(teamPath(team.id), "ok", `「${team.name}」的密碼已變更，請通知該隊用新密碼重新登入`);
+}
+
+export async function disableTeamAction(teamId: string) {
+  const team = await requireTeam(teamId);
+  const result = await disableTeam(team.id);
+  if (!result) back(teamPath(team.id), "error", "這個隊伍已經停用");
+  await ensureDailyClock();
+  back(teamPath(team.id), "ok", `已停用「${team.name}」${result.rejected ? `，並婉拒 ${result.rejected} 筆待確認的入隊申請` : ""}。資料都保留，可以隨時恢復`);
+}
+
+export async function enableTeamAction(teamId: string) {
+  const team = await requireTeam(teamId);
+  if (!(await enableTeam(team.id))) back(teamPath(team.id), "error", "這個隊伍沒有停用");
+  await ensureDailyClock();
+  back(teamPath(team.id), "ok", `已恢復「${team.name}」，可以用原本的帳號密碼登入`);
 }
 
 /** 圖文選單只由系統管理員套用到各隊的官方帳號。 */

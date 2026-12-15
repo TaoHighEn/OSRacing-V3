@@ -157,6 +157,9 @@ export function status(app: Application | null, teamBasicId: string | null): Lin
   if (app.status === "pending") {
     body.push(t(`申請時間：${formatInstant(app.requested_at)}\n主隊確認後，這裡會通知你，並附上主隊官方帳號。`, { color: C.muted, size: "xs", margin: "lg" }));
     footer.push(postbackButton("撤回申請", { a: "cancel_apply" }, "secondary", undefined, "撤回申請"));
+  } else if (app.status === "approved" && app.team_disabled) {
+    body.push(t("這個隊伍目前已停用，不會發送比賽通知。你可以等隊伍恢復，或改申請其他隊伍（送出申請後會離開這一隊）。", { color: C.muted, size: "xs", margin: "lg" }));
+    footer.push(postbackButton("選擇主隊", { a: "teams" }, "primary", C.brand, "隊伍"));
   } else if (app.status === "approved" && !app.bound) {
     body.push(
       t("最後一步：加入主隊的官方帳號好友，之後比賽通知都會從主隊發送。", { margin: "lg" }),

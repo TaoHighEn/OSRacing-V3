@@ -345,7 +345,7 @@ export async function hideAdminMenu(userId: string): Promise<void> {
 
 /** 每天例行檢查：所有已設定 LINE 的隊伍與系統官方帳號。 */
 export async function ensureAllRichMenus(): Promise<void> {
-  const teams = await sql<{ id: string }[]>`SELECT id FROM teams ORDER BY id`;
+  const teams = await sql<{ id: string }[]>`SELECT id FROM teams WHERE disabled_at IS NULL ORDER BY id`;
   for (const team of teams) await ensureTeamRichMenu(team.id).catch((err) => console.error("[richmenu]", errorText(err)));
   await ensureSystemRichMenu().catch((err) => console.error("[richmenu]", errorText(err)));
 }

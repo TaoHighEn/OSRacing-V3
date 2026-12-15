@@ -11,14 +11,15 @@ export default async function SystemHome({ searchParams }: { searchParams: Promi
   await requireSystemAdmin();
   const flash = await searchParams;
   const [teams, pending] = await Promise.all([listTeamOverview(), listAllApplications(["pending"], 50)]);
-  const totals = teams.reduce((s, t) => ({ members: s.members + t.bound, pending: s.pending + t.pending_applications }), { members: 0, pending: 0 });
+  const enabled = teams.filter((t) => !t.disabled_at);
+  const totals = enabled.reduce((s, t) => ({ members: s.members + t.bound, pending: s.pending + t.pending_applications }), { members: 0, pending: 0 });
 
   return (
     <>
       <PageHead title="總覽" subtitle="所有隊伍的狀況。入隊申請由各隊隊長在 LINE 或主控台確認。" />
       <FlashMessage flash={flash} />
       <div className="grid grid-3">
-        <div className="stat"><span className="label">隊伍</span><span className="value">{teams.length}</span></div>
+        <div className="stat"><span className="label">隊伍</span><span className="value">{enabled.length}</span>{enabled.length < teams.length && <span className="faint">另有 {teams.length - enabled.length} 隊停用</span>}</div>
         <div className="stat"><span className="label">已綁定 LINE 的隊員</span><span className="value">{totals.members}</span></div>
         <div className="stat"><span className="label">待確認入隊申請</span><span className="value">{totals.pending}</span></div>
       </div>
@@ -33,7 +34,7 @@ export default async function SystemHome({ searchParams }: { searchParams: Promi
             <tbody>
               {teams.map((t) => (
                 <tr key={t.id} className="link-row">
-                  <td data-label="隊伍"><Link href={`/system/teams/${t.id}`}><b>{t.name}</b></Link></td>
+                  <td data-label="隊伍"><Link href={`/system/teams/${t.id}`}><b>{t.name}</b></Link> {t.disabled_at && <span className="badge error">已停用</span>}</td>
                   <td data-label="帳號" className="mono">{t.login}</td>
                   <td data-label="成員（已綁定 / 全部）">{t.bound} / {t.members}</td>
                   <td data-label="啟用中聯賽">{t.races}</td>

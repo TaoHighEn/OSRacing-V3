@@ -32,6 +32,7 @@ async function upcomingNotices(now: Date, teamId?: string, onlyReachable = false
   const rows = await sql<{ name: string; notify_time: string; match_date: string }[]>`
     SELECT r.name, r.notify_time, d.match_date::text AS match_date
     FROM races r
+    JOIN teams t ON t.id = r.team_id AND t.disabled_at IS NULL
     JOIN leagues l ON l.id = r.league_id AND l.status = 'active'
     JOIN league_rounds d ON d.league_id = l.id
     JOIN league_matches m ON m.round_id = d.id AND r.team_id IN (m.home_team_id, m.away_team_id)

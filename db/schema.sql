@@ -371,6 +371,9 @@ BEGIN
   END IF;
 END $$;
 
+-- 停用的時間；NULL 表示正常。系統管理員「刪除」隊伍就是停用，資料全部保留，可以恢復。
+ALTER TABLE teams ADD COLUMN IF NOT EXISTS disabled_at TIMESTAMPTZ;
+
 -- 隊員等級。資料來源待定，目前由各隊手動輸入（manual）。
 ALTER TABLE players ADD COLUMN IF NOT EXISTS level TEXT NOT NULL DEFAULT '';
 ALTER TABLE players ADD COLUMN IF NOT EXISTS level_source TEXT NOT NULL DEFAULT 'manual';
@@ -396,7 +399,7 @@ CREATE TABLE IF NOT EXISTS league_rounds (
 );
 
 -- 對戰。sid 是兩隊共用的當日賽事代碼。
--- scheduled：等待兩隊排賽；ready：兩隊排賽已交換、比賽進行中；review：勝敗已填滿並上傳，等雙方確認；confirmed：已列入歷史賽事。
+-- scheduled：等待兩隊排賽；ready：兩隊排賽已交換、比賽進行中；review：戰績已送出，等雙方確認；confirmed：已列入歷史賽事。
 CREATE TABLE IF NOT EXISTS league_matches (
   id                   BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   round_id             BIGINT NOT NULL REFERENCES league_rounds(id) ON DELETE CASCADE,
@@ -459,6 +462,9 @@ INSERT INTO award_types (code, needs_value, position) VALUES
   ('LT', FALSE, 1), ('HAT', FALSE, 2), ('HT', FALSE, 3), ('LT OFF', FALSE, 4), ('HT OFF', FALSE, 5),
   ('MARK', TRUE, 6), ('BED', FALSE, 7), ('WH', FALSE, 8), ('3 IN BLACK', FALSE, 9), ('TON80 OFF', FALSE, 10)
 ON CONFLICT (code) DO NOTHING;
+-- 是否要填次數。OFF 是結束一局的那一鏢，一局只會有一次，不填次數。
+ALTER TABLE award_types ADD COLUMN IF NOT EXISTS has_count BOOLEAN NOT NULL DEFAULT TRUE;
+UPDATE award_types SET has_count = FALSE WHERE code IN ('LT OFF', 'HT OFF', 'TON80 OFF') AND has_count;
 
 -- 單局中個人的 Award，同一人同一局可以有多筆。
 CREATE TABLE IF NOT EXISTS match_awards (
@@ -473,6 +479,8 @@ CREATE TABLE IF NOT EXISTS match_awards (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK ((award_code = 'MARK') = (mark_value IS NOT NULL))
 );
+-- 這筆 Award 的次數。
+ALTER TABLE match_awards ADD COLUMN IF NOT EXISTS times SMALLINT NOT NULL DEFAULT 1 CHECK (times BETWEEN 1 AND 10);
 CREATE INDEX IF NOT EXISTS match_awards_match_idx ON match_awards (match_id, item_id);
 CREATE INDEX IF NOT EXISTS match_awards_player_idx ON match_awards (player_id);
 

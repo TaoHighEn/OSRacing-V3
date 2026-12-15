@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { currentTeam } from "./auth";
 import { isParticipant, type Match } from "./matches";
 import { signLink, verifyLink } from "./secrets";
+import { getTeam } from "./teams";
 import { appUrl } from "./urls";
 
 // 當日賽事頁的身分。兩隊共用同一個 sid，所以 sid 本身分不出是哪一隊：
@@ -37,5 +38,6 @@ export async function matchViewer(match: Match): Promise<string | null> {
   if (team && isParticipant(match, team.id)) return team.id;
   const [teamId, signature] = (await cookies()).get(COOKIE)?.value.split(".") ?? [];
   if (!teamId || !signature || !isParticipant(match, teamId)) return null;
-  return verifyMatchLink(match.sid, teamId, signature) ? teamId : null;
+  if (!verifyMatchLink(match.sid, teamId, signature)) return null;
+  return (await getTeam(teamId))?.disabled_at ? null : teamId;
 }
