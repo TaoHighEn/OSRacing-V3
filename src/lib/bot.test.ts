@@ -300,6 +300,11 @@ describe("LINE Bot 流程", () => {
     // 留空不變更
     await m.teams.saveLineSettings(T2.id, { secret: "", token: "", webhookUrl: "https://example.com/hook" });
     expect(await m.teams.getLineChannel(T2.id)).toMatchObject({ secret: "0123456789abcdef0123456789abcdef", webhookUrl: "https://example.com/hook" });
+    // 同一個官方帳號不能給兩隊用
+    expect(await m.teams.findChannelOwner(T1.id, { secret: "0123456789abcdef0123456789abcdef" })).toBe("「第二隊」");
+    expect(await m.teams.findChannelOwner(T1.id, { token: "tok-" + "x".repeat(60) })).toBe("「第二隊」");
+    expect(await m.teams.findChannelOwner(T1.id, { secret: "f".repeat(32), token: "" })).toBeNull();
+    expect(await m.teams.findChannelOwner(T2.id, { secret: "0123456789abcdef0123456789abcdef" })).toBeNull(); // 本隊重新儲存
   });
 
   it("升級：舊版文字快照轉成 player id（改名後也對得上）", async () => {
@@ -695,14 +700,18 @@ describe("V4：隊長、開賽、排賽交換、當日賽事、歷史賽事", ()
     expect(await v.of.saveVenue(C2.id, "乙店", "台中市乙路 2 號")).toBeNull();
   });
 
-  it("入隊申請推播給隊長、副隊長，在 LINE 審核，結果通知申請人", async () => {
+  it("入隊申請推播給隊長、副隊長與機器人擁有人，收到的人都能在 LINE 審核，結果通知申請人", async () => {
     const applicant = "Uapp1" + "0".repeat(28);
+    const OWNER = "Uown1" + "0".repeat(28);
     const { account } = await v.acc.registerAccount(applicant, "新隊員", "阿新", "");
     await v.acc.applyToTeam(account.id, C1.id);
     const [app] = await v.acc.listTeamApplications(C1.id, ["pending"]);
+    // 有隊長時，機器人擁有人一樣收到入隊申請（其他通知仍只給隊長、副隊長）
+    expect(await v.of.saveOfficers(C1.id, { captainId: ids.cap1, viceId: ids.vice1, ownerLineUserId: OWNER })).toBeNull();
+    expect((await v.of.listOfficers(C1.id)).map((o) => o.role)).toEqual(["captain", "vice"]);
     m.line.simLog().length = 0;
     await v.flow.announceApplication(app, account);
-    for (const officer of [CAP1, VICE1]) {
+    for (const officer of [CAP1, VICE1, OWNER]) {
       const [sent] = pushesTo(officer);
       expect(sent.teamId).toBe(C1.id); // 走本隊自己的官方帳號
       expect(json(sent.messages)).toContain("新隊員");
@@ -710,8 +719,11 @@ describe("V4：隊長、開賽、排賽交換、當日賽事、歷史賽事", ()
     }
 
     // 一般隊員與別隊隊長不能審核
-    expect(json(await press("Usomebody", `a=app_decide&i=${app.id}&s=yes`, C1))).toContain("只有本隊目前的隊長");
+    expect(json(await press("Usomebody", `a=app_decide&i=${app.id}&s=yes`, C1))).toContain("只有收到這筆入隊申請通知的人");
     expect(json(await press(CAP2, `a=app_decide&i=${app.id}&s=yes`, C2))).toContain("找不到");
+
+    // 收到通知後才被取消副隊長，仍然可以審核這一筆
+    expect(await v.of.saveOfficers(C1.id, { captainId: ids.cap1, viceId: "", ownerLineUserId: "" })).toBeNull();
 
     m.line.simLog().length = 0;
     expect(json(await press(VICE1, `a=app_decide&i=${app.id}&s=yes`, C1))).toContain("已核准");
@@ -719,7 +731,8 @@ describe("V4：隊長、開賽、排賽交換、當日賽事、歷史賽事", ()
     expect(pushesTo(applicant)[0].teamId).toBe("register"); // 由飛鏢聯賽管理員通知結果
     const again = json(await press(CAP1, `a=app_decide&i=${app.id}&s=no`, C1));
     expect(again).toContain("已處理過");
-    expect(again).toContain("甲副隊");
+    expect(again).toContain("收到通知的 甲副隊");
+    expect(await v.of.saveOfficers(C1.id, { captainId: ids.cap1, viceId: ids.vice1, ownerLineUserId: "" })).toBeNull();
   });
 
   it("開賽：固定賽程，之後不能加入、退出、重新開賽或修改", async () => {

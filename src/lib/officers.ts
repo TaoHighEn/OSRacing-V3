@@ -4,9 +4,11 @@ import { getLineChannel, getTeam } from "./teams";
 
 // 隊長、副隊長。沒有設定隊長時，由機器人擁有人（LINE Developers 的 Your user ID）擔任隊長；副隊長可以不指定。
 // 需要隊長處理的通知（入隊申請、雙方排賽、戰績確認）一律由本隊自己的 LINE 官方帳號推播。
+// 入隊申請另外一律通知機器人擁有人（有設定隊長時也通知），收到通知的人都可以審核。
 
-export type OfficerRole = "captain" | "vice" | "owner";
-export const ROLE_LABEL: Record<OfficerRole, string> = { captain: "隊長", vice: "副隊長", owner: "隊長（機器人擁有人）" };
+/** owner：沒有隊長時代理隊長的機器人擁有人；bot_owner：有隊長時，另外收到入隊申請的機器人擁有人。 */
+export type OfficerRole = "captain" | "vice" | "owner" | "bot_owner";
+export const ROLE_LABEL: Record<OfficerRole, string> = { captain: "隊長", vice: "副隊長", owner: "隊長（機器人擁有人）", bot_owner: "機器人擁有人" };
 
 export type Officer = {
   role: OfficerRole;
@@ -19,8 +21,11 @@ export type Officer = {
 
 type Row = { role: "captain" | "vice"; id: string; name: string; nickname: string; line_user_id: string | null; line_followed: boolean };
 
-/** 目前的隊長與副隊長，隊長在前。都沒設定、也沒填機器人擁有人時回傳空陣列。 */
-export async function listOfficers(teamId: string): Promise<Officer[]> {
+/**
+ * 目前的隊長與副隊長，隊長在前。都沒設定、也沒填機器人擁有人時回傳空陣列。
+ * withOwner：有隊長時也加上機器人擁有人（入隊申請用）。
+ */
+export async function listOfficers(teamId: string, options: { withOwner?: boolean } = {}): Promise<Officer[]> {
   const rows = await sql<Row[]>`
     SELECT CASE WHEN p.id = t.captain_player_id THEN 'captain' ELSE 'vice' END AS role,
            p.id, p.name, p.nickname, p.line_user_id, p.line_followed
@@ -33,7 +38,8 @@ export async function listOfficers(teamId: string): Promise<Officer[]> {
     line_user_id: r.line_user_id,
     reachable: Boolean(r.line_user_id && r.line_followed),
   }));
-  if (officers.some((o) => o.role === "captain")) return officers;
+  const hasCaptain = officers.some((o) => o.role === "captain");
+  if (hasCaptain && !options.withOwner) return officers;
 
   const [owner] = await sql<{ line_user_id: string; player_id: string | null; name: string | null; nickname: string | null; display_name: string | null; followed: boolean }[]>`
     SELECT t.owner_line_user_id AS line_user_id, p.id AS player_id, p.name, p.nickname, f.display_name, COALESCE(f.followed, TRUE) AS followed
@@ -42,6 +48,20 @@ export async function listOfficers(teamId: string): Promise<Officer[]> {
     LEFT JOIN team_line_friends f ON f.team_id = t.id AND f.line_user_id = t.owner_line_user_id
     WHERE t.id = ${teamId} AND t.owner_line_user_id IS NOT NULL`;
   if (!owner) return officers;
+  if (hasCaptain) {
+    // 擁有人已經是隊長或副隊長時只算一次。
+    if (officers.some((o) => o.line_user_id === owner.line_user_id)) return officers;
+    return [
+      ...officers,
+      {
+        role: "bot_owner",
+        player_id: owner.player_id,
+        label: owner.name ? playerLabel({ name: owner.name, nickname: owner.nickname ?? "" }) : owner.display_name || "機器人擁有人",
+        line_user_id: owner.line_user_id,
+        reachable: owner.followed,
+      },
+    ];
+  }
   // 擁有人同時是副隊長時只算一次，以隊長身分為準。
   return [
     {
@@ -60,13 +80,14 @@ export async function findOfficer(teamId: string, lineUserId: string): Promise<O
   return (await listOfficers(teamId)).find((o) => o.line_user_id === lineUserId) ?? null;
 }
 
-export type OfficerPush = { sent: string[]; failed: string[] };
+/** sentTo：實際送達的 LINE User ID。 */
+export type OfficerPush = { sent: string[]; failed: string[]; sentTo?: string[] };
 
 /** 透過本隊官方帳號推播給隊長、副隊長。失敗不丟例外，由呼叫端決定怎麼顯示。 */
-export async function pushToOfficers(teamId: string, messages: LineMessage[]): Promise<OfficerPush> {
-  const result: OfficerPush = { sent: [], failed: [] };
+export async function pushToOfficers(teamId: string, messages: LineMessage[], options: { withOwner?: boolean } = {}): Promise<OfficerPush> {
+  const result: OfficerPush = { sent: [], failed: [], sentTo: [] };
   if ((await getTeam(teamId))?.disabled_at) return { sent: [], failed: ["隊伍已停用"] };
-  const officers = await listOfficers(teamId);
+  const officers = await listOfficers(teamId, options);
   if (officers.length === 0) return { sent: [], failed: ["尚未設定隊長"] };
   const channel = await getLineChannel(teamId);
   if (!channel.token && !isDryRun()) return { sent: [], failed: ["隊伍尚未設定 LINE 官方帳號"] };
@@ -79,6 +100,7 @@ export async function pushToOfficers(teamId: string, messages: LineMessage[]): P
     try {
       await pushMessages(channel, officer.line_user_id!, messages);
       result.sent.push(who);
+      result.sentTo!.push(officer.line_user_id!);
     } catch (err) {
       console.error(`[officers] 隊伍 ${teamId} 推播給${who}失敗：`, err);
       result.failed.push(`${who}（傳送失敗）`);

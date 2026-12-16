@@ -100,7 +100,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               <label className="field">
                 <span>機器人擁有人的 LINE User ID</span>
                 <input type="text" name="owner_line_user_id" list="line-friends" defaultValue={profile.owner_line_user_id ?? ""} maxLength={33} placeholder="U 開頭，共 33 碼" autoComplete="off" />
-                <small>沒有指定隊長時使用。LINE 不提供查詢，請到 LINE Developers → 本隊 Channel → Basic settings → Your user ID 複製，也可以從本隊好友選擇。本人需加入本隊官方帳號好友。</small>
+                <small>沒有指定隊長時代理隊長；入隊申請也一律通知機器人擁有人，可以直接核准。LINE 不提供查詢，請到 LINE Developers → 本隊 Channel → Basic settings → Your user ID 複製，也可以從本隊好友選擇。本人需加入本隊官方帳號好友。</small>
               </label>
               <datalist id="line-friends">
                 {friends.map((f) => <option key={f.line_user_id} value={f.line_user_id}>{f.display_name}</option>)}

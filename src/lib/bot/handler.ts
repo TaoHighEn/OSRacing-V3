@@ -1,11 +1,11 @@
 import { autoBindFriend, recordFriend } from "../accounts";
-import { decideAndNotify } from "../application-flow";
+import { decideAndNotify, findApplicationReviewer } from "../application-flow";
 import { sql } from "../db";
 import { LINEUP_LOCKED_TEXT } from "../entries";
 import type { LineMessage } from "../line";
 import { fetchProfile } from "../line";
 import { getMember, listMembers } from "../members";
-import { findOfficer, ROLE_LABEL } from "../officers";
+
 import { leaveRace, listRacesForPlayer, requestJoin } from "../memberships";
 import { findPlayerByLineUser } from "../players";
 import { listOpenEventsForPlayer, respondToEvent } from "../rsvp";
@@ -153,11 +153,11 @@ async function onText(ctx: Ctx, raw: string): Promise<LineMessage[]> {
   return [M.help(ctx.team.name)];
 }
 
-/** 隊長、副隊長在 LINE 上審核入隊申請。機器人擁有人代理隊長時可能還不是隊員，所以不要求已綁定。 */
+/** 收到入隊申請通知的人（隊長、副隊長、機器人擁有人）在 LINE 上審核。機器人擁有人可能還不是隊員，所以不要求已綁定。 */
 async function decideApplicant(ctx: Ctx, applicationId: string, approve: boolean): Promise<LineMessage[]> {
-  const officer = await findOfficer(ctx.team.id, ctx.userId);
-  if (!officer) return [O.officerOnly()];
-  const result = await decideAndNotify(ctx.team, applicationId, approve, `${ROLE_LABEL[officer.role]} ${officer.label}`);
+  const reviewer = await findApplicationReviewer(ctx.team.id, applicationId, ctx.userId);
+  if (!reviewer) return [O.officerOnly()];
+  const result = await decideAndNotify(ctx.team, applicationId, approve, reviewer);
   switch (result.kind) {
     case "decided":
       return [O.applicationDecided(result.decision.name, approve, result.note)];

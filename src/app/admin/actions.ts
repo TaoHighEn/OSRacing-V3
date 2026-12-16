@@ -27,6 +27,7 @@ import {
   getPasswordHash,
   renameTeam,
   saveLineSettings,
+  findChannelOwner,
   validatePassword,
   validateTeamName,
 } from "@/lib/teams";
@@ -388,6 +389,8 @@ export async function saveLineSettingsAction(formData: FormData) {
   if (secret && !/^[0-9a-f]{32}$/i.test(secret)) back(SETTINGS, "error", "Channel Secret 應為 32 個英數字");
   if (token && (token.length < 40 || /\s/.test(token))) back(SETTINGS, "error", "Channel Access Token 格式不正確");
   if (webhookUrl && !/^https:\/\/[^\s]+$/.test(webhookUrl)) back(SETTINGS, "error", "Webhook 網址必須以 https:// 開頭");
+  const usedBy = await findChannelOwner(team.id, { secret, token });
+  if (usedBy) back(SETTINGS, "error", `這組 LINE 金鑰已經是${usedBy}在使用的官方帳號。每一隊要用自己的官方帳號，請確認是不是貼錯了。`);
   await saveLineSettings(team.id, { secret, token, webhookUrl });
 
   // back() 以拋出 NEXT_REDIRECT 跳轉，不能放在 try 裡，否則會被 catch 當成驗證失敗。

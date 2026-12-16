@@ -134,6 +134,25 @@ export async function saveLineSettings(
     WHERE id = ${teamId}`;
 }
 
+/**
+ * 這組 Channel Secret／Access Token 是否已經被別隊（或系統官方帳號）使用。
+ * 同一個官方帳號只能接一個 Webhook，給兩隊用會讓其中一隊收不到加好友、綁定與按鈕事件。
+ * 回傳使用中的名稱，沒有重複時回傳 null。
+ */
+export async function findChannelOwner(teamId: string, input: { secret?: string; token?: string }): Promise<string | null> {
+  const wanted = [input.secret, input.token].filter((v): v is string => Boolean(v));
+  if (wanted.length === 0) return null;
+  const rows = await sql<{ name: string; line_secret_enc: string | null; line_token_enc: string | null }[]>`
+    SELECT name, line_secret_enc, line_token_enc FROM teams WHERE id <> ${teamId} AND (line_secret_enc IS NOT NULL OR line_token_enc IS NOT NULL) ORDER BY id`;
+  for (const row of rows) {
+    const used = [decryptSecret(row.line_secret_enc), decryptSecret(row.line_token_enc)];
+    if (wanted.some((v) => used.includes(v))) return `「${row.name}」`;
+  }
+  const system = await sql<{ value: string | null }[]>`SELECT value FROM settings WHERE key IN ('line_register_secret', 'line_register_token')`;
+  if (system.some((r) => wanted.includes(decryptSecret(r.value) ?? ""))) return "系統官方帳號（飛鏢聯賽管理員）";
+  return null;
+}
+
 export async function clearLineCredentials(teamId: string): Promise<void> {
   await sql`UPDATE teams SET line_secret_enc = NULL, line_token_enc = NULL WHERE id = ${teamId}`;
 }

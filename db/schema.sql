@@ -233,6 +233,8 @@ CREATE TABLE IF NOT EXISTS team_applications (
 CREATE UNIQUE INDEX IF NOT EXISTS team_applications_active_idx ON team_applications (account_id) WHERE status IN ('pending', 'approved');
 CREATE UNIQUE INDEX IF NOT EXISTS team_applications_bind_code_idx ON team_applications (team_id, bind_code) WHERE bind_code IS NOT NULL;
 CREATE INDEX IF NOT EXISTS team_applications_team_idx ON team_applications (team_id, status);
+-- 收到這筆入隊申請通知的 LINE 使用者（本隊官方帳號的 User ID）：收到的人都可以核准或婉拒。
+ALTER TABLE team_applications ADD COLUMN IF NOT EXISTS notified_line_user_ids TEXT[] NOT NULL DEFAULT '{}';
 
 ALTER TABLE players ADD COLUMN IF NOT EXISTS account_id BIGINT REFERENCES accounts(id) ON DELETE SET NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS players_account_idx ON players (account_id) WHERE account_id IS NOT NULL;

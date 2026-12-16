@@ -17,13 +17,13 @@ export function applicationRequest(
   return flex(
     `📥 新隊員申請：${playerLabel(applicant)} 想加入 ${app.team_name}`,
     bubble({
-      header: header("入隊申請・請隊長確認", app.team_name),
+      header: header("入隊申請・請確認", app.team_name),
       body: [
         row("姓名", applicant.name),
         row("綽號", applicant.nickname || "—"),
         row("LINE", applicant.line_display_name || "—"),
         row("申請", formatInstant(app.requested_at)),
-        t("隊長或副隊長其中一人回覆即可，結果會由飛鏢聯賽管理員通知對方。", { color: C.muted, size: "xs", margin: "md" }),
+        t("收到這則通知的人其中一位回覆即可，結果會由飛鏢聯賽管理員通知對方。", { color: C.muted, size: "xs", margin: "md" }),
       ],
       footer: [
         postbackButton("核准加入", { a: "app_decide", i: app.id, s: "yes" }, "primary", C.yes, `核准 ${applicant.name}`),
@@ -50,7 +50,7 @@ export function applicationAlready(name: string, status: ApplicationStatus, by: 
 }
 
 export function officerOnly(): LineMessage {
-  return text("只有本隊目前的隊長、副隊長可以審核入隊申請。");
+  return text("只有收到這筆入隊申請通知的人（隊長、副隊長、機器人擁有人）可以審核。");
 }
 
 // ---- 賽事 -------------------------------------------------------------------
