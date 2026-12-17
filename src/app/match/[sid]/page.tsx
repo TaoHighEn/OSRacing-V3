@@ -13,7 +13,7 @@ import {
   legPlayers,
   legScore,
   listAwardTypes,
-  playerWithHandicap,
+  sideText,
   summarizeAwards,
   teamName,
   type Match,
@@ -29,7 +29,7 @@ export const metadata = { title: "當日賽事・飛鏢聯賽" };
 /** 給登記表單的一局資料（只傳畫面需要的字串，不含伺服器端的函式）。 */
 function gameView(match: Match, game: MatchGame, teamId: string): GameView {
   const opponent = teamId === match.home_team_id ? match.away_team_id : match.home_team_id;
-  const names = (id: string) => game.players.filter((p) => p.team_id === id).map(playerWithHandicap).join("、") || "未排";
+  const names = (id: string) => sideText(game.players.filter((p) => p.team_id === id)) || "未排";
   const mine = [...new Map(game.players.filter((p) => p.team_id === teamId && p.player_id).map((p) => [p.player_id!, p])).values()];
   return {
     item_id: game.item_id,

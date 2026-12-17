@@ -899,14 +899,24 @@ describe("V4：隊長、開賽、排賽交換、當日賽事、歷史賽事", ()
     const shown = Object.fromEntries(detail.games.flatMap((g) => g.players.map((p) => [`${g.name}:${p.label}`, p.handicap])));
     expect(shown).toEqual({
       // 標準 PPD：16.64 → Lv.16 均標 29.32；10.1 → Lv.10 低標 20.75，差 8.57 → 857 × 1.7 = 1456 分，501 最低讓到 251
-      "501:甲隊長": "起始 501",
-      "501:乙隊員": "起始 251（受讓 250）",
+      "501:甲隊長": "501",
+      "501:乙隊員": "251",
       // 標準 MPR：3.18、2.51、2.95、2.21 → 差 0、0.67、0.23、0.97 → 0、16、5、24 Mark
-      "Cricket:甲隊長": "不受讓",
-      "Cricket:甲隊員": "受讓 8 Mark + 120 分",
-      "Cricket:乙隊長": "受讓 5 Mark",
-      "Cricket:乙隊員": "受讓 8 Mark + 240 分",
+      "Cricket:甲隊長": "0 Mark",
+      "Cricket:甲隊員": "8 Mark + 120 分",
+      "Cricket:乙隊長": "5 Mark",
+      "Cricket:乙隊員": "8 Mark + 240 分",
     });
+
+    // 團體賽：Cricket 改為同隊合打一個分數，依兩隊合計差距讓分
+    const [cricketItem] = await m.db.sql<{ id: string }[]>`SELECT id FROM league_items WHERE league_id = ${leagueId} AND name = 'Cricket'`;
+    expect(await hc.saveLeagueHandicap(leagueId, { ...settings, teamItems: [cricketItem.id] })).toBe(1);
+    const teamDetail = await v.mt.getMatchDetail(await reload(), "all");
+    const cricketGame = teamDetail.games.find((g) => g.item_id === cricketItem.id)!;
+    // 合計 MPR：3.18 + 2.51 = 5.69、2.95 + 2.21 = 5.16，差 0.53 → 13 Mark → 8 Mark + 5 × 15 分，乙隊兩人共用
+    expect(v.mt.sideText(cricketGame.players.filter((p) => p.team_id === C1.id))).toBe("甲隊長、甲隊員 - 0 Mark");
+    expect(v.mt.sideText(cricketGame.players.filter((p) => p.team_id === C2.id))).toBe("乙隊長、乙隊員 - 8 Mark + 75 分");
+    expect(await hc.saveLeagueHandicap(leagueId, { ...settings, teamItems: [] })).toBe(1);
 
     // 等級缺一位：那一局無法計算，標示原因
     await m.db.sql`UPDATE players SET level = '' WHERE id = ${ids.m2}`;
@@ -1103,10 +1113,10 @@ describe("V4：隊長、開賽、排賽交換、當日賽事、歷史賽事", ()
     expect(g.legs.map((l) => [l.label, l.name, l.state])).toEqual([["第 1 場", "701（雪分）", "open"], ["第 2 場", "Cricket", "open"], ["加賽", "Cricket", "waiting"]]);
     expect(g.players.map((p) => p.handicap)).toEqual([null, null, null, null]); // 多場時讓分看各場
     // 701 依 PPD：標準 29.32、23.35、27.29、20.75 → 讓 0、1014、345、1456 分，701 最低讓到 451
-    expect(v.mt.legPlayers(g, g.legs[0], C1.id)).toBe("甲隊長［起始 701］、甲隊員［起始 451（受讓 250）］");
-    expect(v.mt.legPlayers(g, g.legs[0], C2.id)).toBe("乙隊長［起始 451（受讓 250）］、乙新人［起始 451（受讓 250）］");
+    expect(v.mt.legPlayers(g, g.legs[0], C1.id)).toBe("甲隊長 - 701、甲隊員 - 451");
+    expect(v.mt.legPlayers(g, g.legs[0], C2.id)).toBe("乙隊長 - 451、乙新人 - 451");
     // Cricket 依 MPR
-    expect(v.mt.legPlayers(g, g.legs[1], C2.id)).toBe("乙隊長［受讓 5 Mark］、乙新人［受讓 8 Mark + 240 分］");
+    expect(v.mt.legPlayers(g, g.legs[1], C2.id)).toBe("乙隊長 - 5 Mark、乙新人 - 8 Mark + 240 分");
 
     // 勝敗分場登記：1:1 才能加賽
     const [home, away] = [mt.home_team_id, mt.away_team_id];

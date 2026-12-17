@@ -159,7 +159,7 @@ export default async function SystemLeaguePage({
                 <ul className="list compact">
                   {items.map((item, i) => (
                     <li key={item.id} className="row between">
-                      <span>{i + 1}. {item.name} {item.games.length === 0 && <span className="badge pending">未對應比賽項目，不讓分</span>}</span>
+                      <span>{i + 1}. {item.name} {item.team_game && <span className="badge yes">團體賽</span>} {item.games.length === 0 && <span className="badge pending">未對應比賽項目，不讓分</span>}</span>
                       <span className="faint">{item.slots} 人{item.games.length > 0 && `・${itemGamesText(item, gameOf)}`}</span>
                     </li>
                   ))}
@@ -181,7 +181,8 @@ export default async function SystemLeaguePage({
                   <h2>讓分設定</h2>
                   <p>
                     兩隊交換排賽時，依選手等級（鳳凰等級表的低標／均標／高標）算出每一局的起始分數，顯示在當天賽事雙方選手旁。
-                    同一局中標準值最高的選手不讓分，其他人依與最高者的差距受讓。修改後比賽中的場次會重新計算。
+                    個人賽每位選手各打一個分數：同一局中標準值最高的選手不讓分，其他人依與最高者的差距受讓。
+                    團體賽同隊合打一個分數：依兩隊合計的差距，由合計低的一隊受讓。修改後比賽中的場次會重新計算。
                   </p>
                 </div>
               </div>
@@ -201,6 +202,7 @@ export default async function SystemLeaguePage({
                   </fieldset>
                   <fieldset>
                     <legend>MPR 類（Cricket、Cricket Count Up、Half It）</legend>
+                    <p className="faint" style={{ margin: "0 0 8px" }}>Cricket Count Up 是加分賽：不讓 Mark，每個 Mark 直接換成「每 Mark 加幾分」的分數加到起始分數，最多到項目的讓分上限（251）。</p>
                     <div className="fields">
                       <label className="field"><span>MPR 每差</span><input type="number" name="hc_mpr_step" required min={0.001} step={0.001} defaultValue={handicap.mprStep} /></label>
                       <label className="field"><span>讓幾個 Mark</span><input type="number" name="hc_mpr_marks" required min={0} step={1} defaultValue={handicap.mprMarks} /></label>
@@ -209,6 +211,25 @@ export default async function SystemLeaguePage({
                       <label className="field"><span>超過後每 Mark 加幾分</span><input type="number" name="hc_mark_points" required min={0} step={1} defaultValue={handicap.markPoints} /></label>
                     </div>
                   </fieldset>
+                  {items.some((item) => item.slots > 1) && (
+                    <fieldset>
+                      <legend>團體賽</legend>
+                      <p className="faint" style={{ margin: "0 0 8px" }}>
+                        勾選的局為團體賽：同隊選手合打一個分數，讓分依「本隊合計 − 對手合計」計算，同隊共用同一個起始分數。
+                        沒勾選的多人局為個人賽，每位選手各打一個分數。01、加分賽、Cricket 都適用；開賽後也可以修改。
+                      </p>
+                      <div className="stack" style={{ gap: 8 }}>
+                        {items.map((item, i) =>
+                          item.slots > 1 ? (
+                            <label key={item.id} className="option">
+                              <input type="checkbox" name="team_item" value={item.id} defaultChecked={item.team_game} />
+                              <span><b>{i + 1}. {item.name}</b><small>{item.slots} 人</small></span>
+                            </label>
+                          ) : null,
+                        )}
+                      </div>
+                    </fieldset>
+                  )}
                 </div>
                 <div className="card-foot"><button className="primary" type="submit">儲存讓分設定</button></div>
               </form>

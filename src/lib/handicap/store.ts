@@ -6,7 +6,8 @@ import { computeGame, parseRating, type HandicapSettings, type HandicapType, typ
 
 type Db = typeof sql | TransactionSql;
 
-export type LeagueHandicap = HandicapSettings & { enabled: boolean };
+/** teamItems：勾選為團體賽的比賽項目（league_items.id）。 */
+export type LeagueHandicap = HandicapSettings & { enabled: boolean; teamItems?: string[] };
 
 type SettingsRow = {
   hc_enabled: boolean;
@@ -64,6 +65,7 @@ export function parseHandicapSettings(formData: FormData): LeagueHandicap | { er
     mprMarks: num("hc_mpr_marks"),
     markMax: num("hc_mark_max"),
     markPoints: num("hc_mark_points"),
+    teamItems: formData.getAll("team_item").map(String).filter((id) => /^\d+$/.test(id)),
   };
   const step = (n: number) => Number.isFinite(n) && n > 0 && n <= 100 && Math.round(n * 1000) === n * 1000;
   const count = (n: number, min = 0) => Number.isInteger(n) && n >= min && n <= 10000;
@@ -75,13 +77,16 @@ export function parseHandicapSettings(formData: FormData): LeagueHandicap | { er
   return settings;
 }
 
-/** 儲存讓分設定，並重新計算這個聯賽中已交換排賽、還在比賽中的場次。回傳重算的場數。 */
+/** 儲存讓分設定（含團體賽的項目），並重新計算這個聯賽中已交換排賽、還在比賽中的場次。回傳重算的場數。 */
 export async function saveLeagueHandicap(leagueId: string, s: LeagueHandicap): Promise<number> {
   return sql.begin(async (tx) => {
     await tx`
       UPDATE leagues SET hc_enabled = ${s.enabled}, hc_ppd_step = ${s.ppdStep}, hc_ppd_points = ${s.ppdPoints},
         hc_mpr_step = ${s.mprStep}, hc_mpr_marks = ${s.mprMarks}, hc_mark_max = ${s.markMax}, hc_mark_points = ${s.markPoints}
       WHERE id = ${leagueId}`;
+    if (s.teamItems) {
+      await tx`UPDATE league_items SET team_game = (id = ANY(${s.teamItems}::bigint[])) WHERE league_id = ${leagueId}`;
+    }
     const matches = await tx<{ id: string }[]>`
       SELECT m.id FROM league_matches m JOIN league_rounds d ON d.id = m.round_id
       WHERE d.league_id = ${leagueId} AND m.status = 'ready' FOR UPDATE OF m`;
@@ -102,6 +107,7 @@ type LineupRow = {
   base_score: number | null;
   min_score: number | null;
   max_points: number | null;
+  team_game: boolean;
 };
 
 /**
@@ -118,7 +124,7 @@ export async function writeMatchHandicaps(tx: TransactionSql, matchId: string): 
 
   const rows = await tx<LineupRow[]>`
     SELECT lp.item_id, COALESCE(ig.game_no, 1) AS game_no, lp.team_id, lp.slot, lp.player_id, p.level,
-      g.handicap_type, g.scoring, g.base_score, g.min_score, g.max_points
+      g.handicap_type, g.scoring, g.base_score, g.min_score, g.max_points, i.team_game
     FROM match_lineup_players lp
     JOIN league_items i ON i.id = lp.item_id
     LEFT JOIN league_item_games ig ON ig.item_id = i.id
@@ -133,12 +139,12 @@ export async function writeMatchHandicaps(tx: TransactionSql, matchId: string): 
 
   const out: Record<string, unknown>[] = [];
   for (const players of byItem.values()) {
-    const { handicap_type: type, scoring, base_score, min_score, max_points } = players[0];
+    const { handicap_type: type, scoring, base_score, min_score, max_points, team_game } = players[0];
     if (!type || type === "none" || !scoring) continue;
     const key = (r: LineupRow) => `${r.team_id}:${r.slot}`;
     const result = computeGame(
-      { handicapType: type, scoring, baseScore: base_score ?? 0, minScore: min_score, maxPoints: max_points },
-      players.map((r) => ({ key: key(r), rating: parseRating(r.level) })),
+      { handicapType: type, scoring, baseScore: base_score ?? 0, minScore: min_score, maxPoints: max_points, teamGame: team_game },
+      players.map((r) => ({ key: key(r), rating: parseRating(r.level), team: r.team_id })),
       levels,
       settings,
     );
@@ -147,7 +153,7 @@ export async function writeMatchHandicaps(tx: TransactionSql, matchId: string): 
       out.push({
         match_id: matchId, team_id: r.team_id, item_id: r.item_id, game_no: r.game_no, slot: r.slot, player_id: r.player_id,
         handicap_type: type, scoring, rating: h.rating, standard: h.standard, steps: h.steps,
-        start_score: h.startScore, marks: h.marks, points: h.points, note: h.note,
+        start_score: h.startScore, marks: h.marks, points: h.points, note: h.note, team_game,
       });
     }
   }
@@ -166,10 +172,11 @@ export type StoredHandicap = {
   points: number | null;
   steps: number | null;
   note: string;
+  team_game: boolean;
 };
 
 export function listMatchHandicaps(matchId: string): Promise<StoredHandicap[]> {
   return sql<StoredHandicap[]>`
-    SELECT team_id, item_id, game_no, slot, handicap_type, scoring, start_score, marks, points, steps, note
+    SELECT team_id, item_id, game_no, slot, handicap_type, scoring, start_score, marks, points, steps, note, team_game
     FROM match_handicaps WHERE match_id = ${matchId}`;
 }

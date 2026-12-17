@@ -39,7 +39,17 @@ export type League = {
  * 聯賽的比賽項目（一局）。games：這一局的場次（1～3 場，見 item-games.ts）；
  * game_type_id 與第 1 場相同，舊資料沒對應到比賽項目清單時為 null、games 為空（不讓分）。
  */
-export type LeagueItem = { id: string; league_id: string; name: string; slots: number; position: number; game_type_id: string | null; games: ItemGame[] };
+export type LeagueItem = {
+  id: string;
+  league_id: string;
+  name: string;
+  slots: number;
+  position: number;
+  game_type_id: string | null;
+  /** 團體賽：同隊選手合打一個分數，讓分依兩隊合計計算。 */
+  team_game: boolean;
+  games: ItemGame[];
+};
 
 export type LeagueRow = League & { team_count: number; item_count: number; my_race_id: string | null };
 
@@ -64,7 +74,7 @@ export async function getLeague(id: string): Promise<League | null> {
 
 export async function listItems(leagueId: string): Promise<LeagueItem[]> {
   return sql<LeagueItem[]>`
-    SELECT i.id, i.league_id, i.name, i.slots, i.position, i.game_type_id,
+    SELECT i.id, i.league_id, i.name, i.slots, i.position, i.game_type_id, i.team_game,
       COALESCE((
         SELECT json_agg(json_build_object('game_no', g.game_no, 'game_type_id', g.game_type_id::text, 'name', t.name, 'xuefen', g.xuefen) ORDER BY g.game_no)
         FROM league_item_games g JOIN game_types t ON t.id = g.game_type_id WHERE g.item_id = i.id

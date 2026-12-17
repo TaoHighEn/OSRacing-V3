@@ -579,7 +579,7 @@ ON CONFLICT (level) DO NOTHING;
 -- handicap_type：讓分依 PPD 或 MPR 計算，none 不讓分。
 -- scoring：countdown 扣分賽（01，讓分從起始分數扣）、countup 加分賽（讓分加到起始分數）、marks 以 Mark 讓分（Cricket 類）。
 -- min_score：扣分賽讓分後的最低起始分數（501 → 251、701 → 451、1101 → 801），空白表示不限。
--- max_points：PPD 讓分上限（Count Up → 251 分），空白表示不限。
+-- max_points：加分賽的讓分上限（Count Up、Cricket Count Up → 251 分），空白表示不限。
 CREATE TABLE IF NOT EXISTS game_types (
   id             BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   name           TEXT NOT NULL UNIQUE CHECK (length(name) BETWEEN 1 AND 30),
@@ -601,6 +601,8 @@ FROM (VALUES ('501', 251), ('701', 451), ('1101', 801)) AS v(name, min_score)
 WHERE game_types.name = v.name AND game_types.min_score IS NULL;
 ALTER TABLE game_types ADD COLUMN IF NOT EXISTS max_points INT CHECK (max_points BETWEEN 0 AND 100000);
 UPDATE game_types SET max_points = 251 WHERE name = 'Count Up' AND max_points IS NULL;
+-- Cricket Count Up 是加分賽：依 MPR 算差距，每個 Mark 換成 15 分直接讓分數（不讓 Mark），最多 251 分。
+UPDATE game_types SET scoring = 'countup', max_points = 251 WHERE name = 'Cricket Count Up' AND scoring = 'marks' AND max_points IS NULL;
 
 -- 聯賽的比賽項目對應到哪個比賽項目清單。舊資料名稱完全相同的自動對應，其他留空，由系統管理員重新選。
 ALTER TABLE league_items ADD COLUMN IF NOT EXISTS game_type_id BIGINT REFERENCES game_types(id);
@@ -616,6 +618,9 @@ CREATE TABLE IF NOT EXISTS league_item_games (
   game_type_id  BIGINT NOT NULL REFERENCES game_types(id),
   PRIMARY KEY (item_id, game_no)
 );
+-- 團體賽：這一局同隊選手合打一個分數，讓分依兩隊上場選手標準值的合計差距計算（不勾選時每位選手各打一個分數）。
+-- 屬於讓分設定，開賽後仍可修改。
+ALTER TABLE league_items ADD COLUMN IF NOT EXISTS team_game BOOLEAN NOT NULL DEFAULT FALSE;
 -- 雪分：這一場加上雪分限制（只標示在項目名稱旁，不影響讓分計算）。
 ALTER TABLE league_item_games ADD COLUMN IF NOT EXISTS xuefen BOOLEAN NOT NULL DEFAULT FALSE;
 INSERT INTO league_item_games (item_id, game_no, game_type_id)
@@ -669,6 +674,8 @@ CREATE TABLE IF NOT EXISTS match_handicaps (
   PRIMARY KEY (match_id, team_id, item_id, slot),
   FOREIGN KEY (match_id, team_id, item_id, slot) REFERENCES match_lineup_players(match_id, team_id, item_id, slot) ON DELETE CASCADE
 );
+-- 團體賽的讓分（同隊共用起始分數），寫入時的設定。
+ALTER TABLE match_handicaps ADD COLUMN IF NOT EXISTS team_game BOOLEAN NOT NULL DEFAULT FALSE;
 -- 一局有多場時，每一場各自計算讓分（例如 01 依 PPD、Cricket 依 MPR）。
 ALTER TABLE match_handicaps ADD COLUMN IF NOT EXISTS game_no SMALLINT NOT NULL DEFAULT 1 CHECK (game_no BETWEEN 1 AND 3);
 DO $$

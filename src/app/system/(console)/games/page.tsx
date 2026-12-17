@@ -37,7 +37,7 @@ function GameFields({ game }: { game?: GameType }) {
       <label title="扣分賽讓分後最低扣到幾分"><span>最低起始</span>
         <input type="number" name="min_score" min={0} max={100000} step={1} defaultValue={game?.min_score ?? ""} placeholder="不限" />
       </label>
-      <label title="PPD 最多讓幾分"><span>讓分上限</span>
+      <label title="加分賽最多讓幾分"><span>讓分上限</span>
         <input type="number" name="max_points" min={0} max={100000} step={1} defaultValue={game?.max_points ?? ""} placeholder="不限" />
       </label>
     </>
@@ -55,14 +55,14 @@ export default async function SystemGamesPage({ searchParams }: { searchParams: 
     <>
       <PageHead
         title="比賽項目"
-        subtitle="聯賽的比賽項目從這份清單選。讓分類型決定依 PPD 或 MPR 計算；起始分數是 01 的起始分（501、701…），加分賽與 Cricket 類填 0；最低起始分數是扣分賽讓分後最低扣到幾分、讓分上限是 PPD 最多讓幾分（例如 Count Up 251），空白不限。"
+        subtitle="聯賽的比賽項目從這份清單選。讓分類型決定依 PPD 或 MPR 計算；起始分數是 01 的起始分（501、701…），加分賽與 Cricket 類填 0；最低起始分數是扣分賽讓分後最低扣到幾分、讓分上限是加分賽最多讓幾分（例如 Count Up、Cricket Count Up 251），空白不限。Cricket Count Up 請選 MPR＋加分賽：依 MPR 差距，每個 Mark 換成分數直接讓分。團體賽在各聯賽的「讓分設定」勾選。"
       />
       <FlashMessage flash={flash} />
       <section className="card">
         <div className="card-head">
           <div>
             <h2>比賽項目清單（{games.length}）</h2>
-            <p>最低起始：扣分賽讓分後最低扣到幾分；讓分上限：PPD 最多讓幾分；空白不限。改名會同步更新使用中的聯賽；使用中的項目不能刪除，可以停用。</p>
+            <p>最低起始：扣分賽讓分後最低扣到幾分；讓分上限：加分賽最多讓幾分；空白不限。改名會同步更新使用中的聯賽；使用中的項目不能刪除，可以停用。</p>
           </div>
         </div>
         {games.length === 0 ? (
