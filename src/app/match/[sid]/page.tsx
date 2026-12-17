@@ -10,10 +10,9 @@ import {
   awardLabel,
   getMatchBySid,
   getMatchDetail,
-  legPlayers,
   legScore,
   listAwardTypes,
-  sideText,
+  sideSummary,
   summarizeAwards,
   teamName,
   type Match,
@@ -29,7 +28,7 @@ export const metadata = { title: "當日賽事・飛鏢聯賽" };
 /** 給登記表單的一局資料（只傳畫面需要的字串，不含伺服器端的函式）。 */
 function gameView(match: Match, game: MatchGame, teamId: string): GameView {
   const opponent = teamId === match.home_team_id ? match.away_team_id : match.home_team_id;
-  const names = (id: string) => sideText(game.players.filter((p) => p.team_id === id)) || "未排";
+  const names = (id: string) => sideSummary(game, id) || "未排";
   const mine = [...new Map(game.players.filter((p) => p.team_id === teamId && p.player_id).map((p) => [p.player_id!, p])).values()];
   return {
     item_id: game.item_id,
@@ -40,7 +39,6 @@ function gameView(match: Match, game: MatchGame, teamId: string): GameView {
       game_no: leg.game_no,
       label: leg.label,
       name: leg.name,
-      players: leg.handicaps.length > 0 ? [match.home_team_id, match.away_team_id].map((id) => legPlayers(game, leg, id)).filter(Boolean).join(" vs ") : "",
     })),
     winners: game.legs.map((leg) => leg.winner_team_id),
     my_players: mine.map((p) => ({ id: p.player_id!, label: p.label })),

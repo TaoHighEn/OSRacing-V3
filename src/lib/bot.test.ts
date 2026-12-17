@@ -1117,6 +1117,8 @@ describe("V4：隊長、開賽、排賽交換、當日賽事、歷史賽事", ()
     expect(v.mt.legPlayers(g, g.legs[0], C2.id)).toBe("乙隊長 - 451、乙新人 - 451");
     // Cricket 依 MPR
     expect(v.mt.legPlayers(g, g.legs[1], C2.id)).toBe("乙隊長 - 5 Mark、乙新人 - 8 Mark + 240 分");
+    // 局的上方一次寫完：各場不同時依場次名稱分開，加賽與第 2 場同為 Cricket 只寫一次
+    expect(v.mt.sideSummary(g, C2.id)).toBe("乙隊長 - 701（雪分）：451／Cricket：5 Mark、乙新人 - 701（雪分）：451／Cricket：8 Mark + 240 分");
 
     // 勝敗分場登記：1:1 才能加賽
     const [home, away] = [mt.home_team_id, mt.away_team_id];

@@ -9,7 +9,7 @@ import { gameStates, itemWinner, type GameState } from "@/lib/item-games";
 type Team = { id: string; name: string };
 type AwardType = { code: string; needs_value: boolean; has_count: boolean };
 
-export type LegView = { game_no: number; label: string; name: string; players: string };
+export type LegView = { game_no: number; label: string; name: string };
 export type GameView = {
   item_id: string;
   name: string;
@@ -181,7 +181,6 @@ export function MatchForm({
                         {w[i] ? <span className="badge yes">勝：{teamName(w[i])}</span>
                           : LEG_STATE_TEXT[states[i]] ? <span className="faint">{LEG_STATE_TEXT[states[i]]}</span> : <span className="badge pending">未登記</span>}
                       </div>
-                      {leg.players && states[i] !== "skipped" && <div className="faint">{leg.players}</div>}
                       {scorer && (states[i] === "open" || states[i] === "done") && buttons(i)}
                     </div>
                   ))}

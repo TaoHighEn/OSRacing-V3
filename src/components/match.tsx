@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Icon } from "@/components/icons";
 import { formatDate } from "@/lib/dates";
 import { LEAGUE_STATUS, type LeagueStatus } from "@/lib/leagues";
-import { legPlayers, legScore, MATCH_STATUS, sideText, summarizeAwards, teamName, venueText, type Match, type MatchDetail, type MatchGame } from "@/lib/matches";
+import { legScore, MATCH_STATUS, sideSummary, summarizeAwards, teamName, venueText, type Match, type MatchDetail, type MatchGame } from "@/lib/matches";
 
 export function LeagueStatusBadge({ status }: { status: LeagueStatus }) {
   const { label, tone } = LEAGUE_STATUS[status];
@@ -88,7 +88,6 @@ export function MatchTable({
 
 /** 單局某一隊的上場人員與 Award 摘要（唯讀）。 */
 function GameSide({ match, game, teamId }: { match: Match; game: MatchGame; teamId: string }) {
-  const players = game.players.filter((p) => p.team_id === teamId);
   const awards = summarizeAwards(game.awards, teamId);
   const won = game.winner_team_id === teamId;
   return (
@@ -97,7 +96,7 @@ function GameSide({ match, game, teamId }: { match: Match; game: MatchGame; team
         <b>{teamName(match, teamId)}</b>
         {won && <span className="badge yes">勝</span>}
       </div>
-      <div>{sideText(players) || <span className="faint">未排</span>}</div>
+      <div>{sideSummary(game, teamId) || <span className="faint">未排</span>}</div>
       {awards.map((a) => (
         <div key={a.label} className="faint"><Icon name="target" size={13} /> {a.label}：{a.awards}</div>
       ))}
@@ -122,7 +121,6 @@ export function MatchGames({ match, detail }: { match: Match; detail: MatchDetai
               {game.legs.filter((l) => l.state !== "skipped").map((leg) => (
                 <div key={leg.game_no} className="faint">
                   {leg.label} {leg.name}：{leg.winner_team_id ? `${teamName(match, leg.winner_team_id)} 勝` : leg.state === "waiting" ? "1:1 時加賽" : "未登記"}
-                  {leg.handicaps.length > 0 && `・${[match.home_team_id, match.away_team_id].map((id) => legPlayers(game, leg, id)).filter(Boolean).join(" vs ")}`}
                 </div>
               ))}
             </div>

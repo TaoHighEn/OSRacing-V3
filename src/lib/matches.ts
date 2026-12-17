@@ -217,6 +217,31 @@ export function legPlayers(game: MatchGame, leg: MatchLeg, teamId: string): stri
   );
 }
 
+/**
+ * 一局某隊的上場人員與起始分數，寫在局的上方（各場不再重複）。
+ * 一局只有一場，或各場起始分數都相同時只寫一次，例如「王小明 - 451、李大華 - 701」「王小明、李大華 - 451」（團體賽）；
+ * 各場不同時（例如 701＋Cricket）依場次名稱分開寫，例如「王小明、李大華 - 701：451／Cricket：8 Mark + 75 分」。
+ */
+export function sideSummary(game: MatchGame, teamId: string): string {
+  const players = game.players.filter((p) => p.team_id === teamId);
+  if (game.legs.length <= 1) return sideText(players);
+  // 同名的場次（例如第 1 場與加賽都是 701）讓分相同，只取一次。
+  const legs = [...new Map(game.legs.filter((l) => l.handicaps.some((h) => h.team_id === teamId)).map((l) => [l.name, l])).values()];
+  if (legs.length === 0) return sideText(players);
+  const textOf = (leg: MatchLeg, slot: number) => leg.handicaps.find((h) => h.team_id === teamId && h.slot === slot)?.text ?? null;
+  const team = legs.every((l) => l.handicaps.filter((h) => h.team_id === teamId).every((h) => h.team_game));
+  // 團體賽整隊一組，個人賽每人一組；每組列出各場的起始分數，全部相同時只寫一次。
+  const units = team && players.length > 1 ? [{ label: players.map((p) => p.label).join("、"), slot: players[0].slot }] : players.map((p) => ({ label: p.label, slot: p.slot }));
+  return units
+    .map((u) => {
+      const values = legs.map((l) => ({ name: l.name, text: textOf(l, u.slot) }));
+      if (values.every((v) => v.text === null)) return u.label;
+      if (values.every((v) => v.text === values[0].text)) return `${u.label} - ${values[0].text}`;
+      return `${u.label} - ${values.map((v) => `${v.name}：${v.text ?? "—"}`).join("／")}`;
+    })
+    .join("、");
+}
+
 /** 一局各場的比分，例如「2：1」（主隊在前）；只有一場時為空字串。 */
 export function legScore(match: Pick<Match, "home_team_id" | "away_team_id">, game: MatchGame): string {
   if (game.legs.length <= 1) return "";
