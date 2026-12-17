@@ -56,7 +56,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
       <section className="card">
         <div className="card-head"><h2>待確認（{pending.length}）</h2></div>
         {pending.length === 0 ? (
-          <Empty icon="📭">沒有待確認的入隊申請</Empty>
+          <Empty icon="inbox">沒有待確認的入隊申請</Empty>
         ) : (
           <ul className="list">
             {pending.map((a) => (
@@ -84,7 +84,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
           </div>
         </div>
         {unbound.length === 0 ? (
-          <Empty icon="✅">沒有等待綁定的隊員</Empty>
+          <Empty icon="check">沒有等待綁定的隊員</Empty>
         ) : (
           <ul className="list">
             {unbound.map((a) => (
@@ -105,7 +105,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
       <section className="card">
         <div className="card-head"><h2>最近結束的申請</h2></div>
         {ended.length === 0 ? (
-          <Empty icon="🗂️">還沒有紀錄</Empty>
+          <Empty icon="list">還沒有紀錄</Empty>
         ) : (
           <ul className="list compact">
             {ended.map((a) => (

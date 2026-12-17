@@ -29,7 +29,7 @@ export default async function SystemMatchesPage({ searchParams }: { searchParams
       <section className="card">
         <div className="card-head"><h2>{FILTERS[show]}（{matches.length}）</h2></div>
         {matches.length === 0 ? (
-          <Empty icon="🎯">沒有符合的賽事</Empty>
+          <Empty icon="target">沒有符合的賽事</Empty>
         ) : (
           <MatchTable matches={matches} showLeague action={(m) => <Link className="button sm" href={`/system/matches/${m.id}`}>明細</Link>} />
         )}

@@ -92,7 +92,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <h2 style={{ margin: "4px 0 12px" }}>登記中</h2>
           {events.length === 0 ? (
             <section className="card">
-              <Empty icon="🎯">
+              <Empty icon="target">
                 目前沒有登記中的場次。<br />
                 比賽當天到了本隊設定的登記開始時間會自動通知成員，也可到聯賽頁按「立即通知」。
               </Empty>
@@ -107,7 +107,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <h2 style={{ margin: "4px 0 12px" }}>待審核申請</h2>
           <section className="card">
             {requests.length === 0 ? (
-              <Empty icon="📭">沒有待審核的加入申請</Empty>
+              <Empty icon="inbox">沒有待審核的加入申請</Empty>
             ) : (
               <RequestsList requests={requests.slice(0, 6)} backPath="/admin" />
             )}

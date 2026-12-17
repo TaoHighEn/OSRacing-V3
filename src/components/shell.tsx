@@ -55,6 +55,7 @@ export function Shell({ title, sidebar, children }: { title: ReactNode; sidebar:
 
   return (
     <div className={`shell${collapsed ? " collapsed" : ""}${open ? " nav-open" : ""}`}>
+      <a className="skip-link" href="#main">跳到主要內容</a>
       <header className="topbar">
         <button
           ref={openRef}
@@ -94,7 +95,7 @@ export function Shell({ title, sidebar, children }: { title: ReactNode; sidebar:
           <span className="nav-text">收合功能欄</span>
         </button>
       </aside>
-      <main className="main">
+      <main className="main" id="main">
         <div className="container">{children}</div>
       </main>
     </div>

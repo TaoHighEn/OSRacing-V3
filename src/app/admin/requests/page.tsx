@@ -26,12 +26,12 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
       <FlashMessage flash={flash} />
       <section className="card">
         <div className="card-head"><h2>待審核（{pending.length}）</h2></div>
-        {pending.length === 0 ? <Empty icon="📭">沒有待審核的申請</Empty> : <RequestsList requests={pending} backPath="/admin/requests" />}
+        {pending.length === 0 ? <Empty icon="inbox">沒有待審核的申請</Empty> : <RequestsList requests={pending} backPath="/admin/requests" />}
       </section>
       <section className="card">
         <div className="card-head"><h2>最近處理</h2></div>
         {decided.length === 0 ? (
-          <Empty icon="🗂️">還沒有處理紀錄</Empty>
+          <Empty icon="list">還沒有處理紀錄</Empty>
         ) : (
           <ul className="list compact">
             {decided.map((d, i) => (

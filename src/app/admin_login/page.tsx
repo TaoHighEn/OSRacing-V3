@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { BrandMark } from "@/components/brand";
+import { BrandMark, LoginHero } from "@/components/brand";
 import { isSystemAdmin, systemConsoleEnabled } from "@/lib/system";
 import { systemLoginAction } from "../system/actions";
 
@@ -12,6 +12,16 @@ export default async function SystemLoginPage({ searchParams }: { searchParams: 
   const { error, login } = await searchParams;
   return (
     <main className="login">
+      <LoginHero
+        kicker="System Admin"
+        title={<>聯賽<br /><em>系統管理</em></>}
+        lead="建立聯賽與比賽項目、開賽產生賽程、查看所有賽事與玩家。"
+        points={[
+          { icon: "target", text: "建立聯賽、比賽項目與讓分規則" },
+          { icon: "calendar", text: "開賽自動排出主客場賽程" },
+          { icon: "chat", text: "系統官方帳號與圖文選單" },
+        ]}
+      />
       <form action={systemLoginAction} className="login-card">
         <div className="brand">
           <BrandMark size={48} />

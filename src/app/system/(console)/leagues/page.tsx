@@ -22,7 +22,7 @@ export default async function SystemLeaguesPage({ searchParams }: { searchParams
       <FlashMessage flash={flash} />
       <section className="card">
         {leagues.length === 0 ? (
-          <Empty icon="🎯">還沒有任何聯賽</Empty>
+          <Empty icon="target">還沒有任何聯賽</Empty>
         ) : (
           <div className="table-wrap">
             <table className="table stack-sm">

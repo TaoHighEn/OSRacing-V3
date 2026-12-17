@@ -107,7 +107,7 @@ export function EventCard({
         <StatusBadge event={event} />
       </div>
       <div className="card-body">
-        {event.opponent && <div style={{ marginBottom: 6 }}><b>{versus(event)}</b><div className="muted">📍 {venueText(event)}</div></div>}
+        {event.opponent && <div style={{ marginBottom: 6 }}><b>{versus(event)}</b><div className="muted venue-line"><Icon name="pin" size={15} /> {venueText(event)}</div></div>}
         {event.note && <div className="muted" style={{ marginBottom: 6 }}>📝 {event.note}</div>}
         <div className="faint">
           {event.notified_at

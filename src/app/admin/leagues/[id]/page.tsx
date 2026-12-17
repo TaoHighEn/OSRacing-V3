@@ -63,7 +63,7 @@ export default async function LeaguePage({ params, searchParams }: { params: Pro
 
       <section className="card">
         <div className="card-head"><h2>完整賽程（{matches.length}）</h2></div>
-        {matches.length === 0 ? <Empty icon="📅">聯賽尚未開賽，開賽後由系統產生賽程</Empty> : <MatchTable matches={matches} teamId={team.id} />}
+        {matches.length === 0 ? <Empty icon="calendar">聯賽尚未開賽，開賽後由系統產生賽程</Empty> : <MatchTable matches={matches} teamId={team.id} />}
       </section>
     </>
   );

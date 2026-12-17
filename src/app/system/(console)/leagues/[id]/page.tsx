@@ -76,7 +76,7 @@ export default async function SystemLeaguePage({
             </div>
           </div>
           {teams.length === 0 ? (
-            <Empty icon="👥">還沒有隊伍參加。請各隊在自己的「聯賽」頁加入。</Empty>
+            <Empty icon="users">還沒有隊伍參加。請各隊在自己的「聯賽」頁加入。</Empty>
           ) : (
             <div className="table-wrap">
               <table className="table stack-sm">
@@ -154,7 +154,7 @@ export default async function SystemLeaguePage({
             </div>
             {!pending ? (
               items.length === 0 ? (
-                <Empty icon="🎯">沒有比賽項目。</Empty>
+                <Empty icon="target">沒有比賽項目。</Empty>
               ) : (
                 <ul className="list compact">
                   {items.map((item, i) => (
@@ -237,7 +237,7 @@ export default async function SystemLeaguePage({
               <div className="card-head"><h2>參加隊伍（{teams.length}）</h2></div>
               <ul className="list compact">
                 {teams.map((t) => (
-                  <li key={t.race_id}><Link href={`/system/teams/${t.team_id}`}>{t.team_name}</Link><div className="faint">📍 {t.venue_address || "未填主店地址"}</div></li>
+                  <li key={t.race_id}><Link href={`/system/teams/${t.team_id}`}>{t.team_name}</Link><div className="faint">主店：{t.venue_address || "未填主店地址"}</div></li>
                 ))}
               </ul>
             </section>

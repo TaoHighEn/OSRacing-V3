@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { BrandMark } from "@/components/brand";
+import { BrandMark, LoginHero } from "@/components/brand";
 import { startSession } from "@/lib/auth";
 import { createTeam, PASSWORD_MIN, TEAM_NAME_MAX } from "@/lib/teams";
 
@@ -30,6 +30,11 @@ export default async function RegisterPage({
   const { error, name, login } = await searchParams;
   return (
     <main className="login">
+      <LoginHero kicker="New Team" title={<>建立你的<br /><em>飛鏢隊伍</em></>} lead="註冊後設定本隊的 LINE 官方帳號，隊員就能在 LINE 申請入隊、回覆比賽。" points={[
+          { icon: "bell", text: "比賽當天 LINE 自動通知，隊員一鍵回覆參加" },
+          { icon: "users", text: "從回覆名單排出賽，雙方送出後自動交換" },
+          { icon: "target", text: "當日勝敗、Award 與戰績確認一次完成" },
+        ]} />
       <form action={submit} className="login-card">
         <div className="brand">
           <BrandMark size={48} />

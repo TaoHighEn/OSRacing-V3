@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Icon } from "@/components/icons";
+import { Icon, type IconName } from "@/components/icons";
 import { WEEKDAY_LABELS } from "@/lib/dates";
 import type { Race } from "@/lib/db";
 
@@ -46,10 +46,10 @@ export function PageHead({
   );
 }
 
-export function Empty({ icon, children }: { icon: string; children: ReactNode }) {
+export function Empty({ icon, children }: { icon: IconName; children: ReactNode }) {
   return (
     <div className="empty">
-      <div className="big">{icon}</div>
+      <div className="big" aria-hidden="true"><Icon name={icon} size={24} /></div>
       {children}
     </div>
   );

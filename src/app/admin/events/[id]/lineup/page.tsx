@@ -43,13 +43,13 @@ export default async function LineupPage({
       <PageHead
         crumb={<Link href={`/admin/races/${event.race_id}`}>{event.race_name}</Link>}
         title={`${formatDate(event.event_date)} 出賽安排`}
-        subtitle={`${event.start_time} 開賽${event.closed_at ? "・登記已截止" : "・登記中"}${event.opponent ? `・${versus(event)}・📍 ${venueText(event)}` : ""}`}
+        subtitle={`${event.start_time} 開賽${event.closed_at ? "・登記已截止" : "・登記中"}${event.opponent ? `・${versus(event)}・地點：${venueText(event)}` : ""}`}
       />
       <FlashMessage flash={flash} />
 
       {items.length === 0 ? (
         <section className="card">
-          <Empty icon="🎯">
+          <Empty icon="target">
             這個聯賽還沒有比賽項目。<br />
             比賽項目由系統管理員設定。
           </Empty>

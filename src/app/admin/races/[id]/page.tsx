@@ -101,7 +101,7 @@ export default async function RacePage({
               <div className="card-head">
                 <div>
                   <h2>下一場：{formatDate(next.match_date)} {next.home_name}（主） vs {next.away_name}（客）</h2>
-                  <p>📍 <Venue match={next} /></p>
+                  <p className="venue-line"><Icon name="pin" size={15} /> <Venue match={next} /></p>
                   <p>系統會在比賽當天 {race.notify_time}（本隊的登記開始時間）自動透過本隊 LINE 通知成員。也可以現在立即通知。</p>
                 </div>
               </div>
@@ -118,7 +118,7 @@ export default async function RacePage({
             </section>
           ) : (
             <section className="card">
-              <Empty icon="📅">
+              <Empty icon="calendar">
                 {league.status === "pending"
                   ? "等待系統管理員開賽。開賽後會產生固定賽程，並在比賽當天自動通知成員。"
                   : league.status === "finished" ? "聯賽已完賽" : "沒有即將進行的賽事"}
@@ -128,7 +128,7 @@ export default async function RacePage({
 
           <h2 style={{ margin: "4px 0 12px" }}>近期場次</h2>
           {events.length === 0 ? (
-            <section className="card"><Empty icon="📅">尚未產生場次</Empty></section>
+            <section className="card"><Empty icon="calendar">尚未產生場次</Empty></section>
           ) : (
             events.map((event, i) => <EventCard key={event.id} event={event} players={eventPlayers[i]} backPath={path} />)
           )}

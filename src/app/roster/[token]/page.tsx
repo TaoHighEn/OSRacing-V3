@@ -31,7 +31,7 @@ export default async function RosterPage({ params }: { params: Promise<{ token: 
     <main className="public">
       <div className="hero">
         <div className="inner">
-          <div className="kicker">🎯 {team?.name ?? "飛鏢聯賽"}・參加名單</div>
+          <div className="kicker">{team?.name ?? "飛鏢聯賽"}・參加名單</div>
           <h1>{event.race_name}</h1>
           <div className="event-meta">
             <span><Icon name="calendar" size={15} />{formatDate(event.event_date)}</span>

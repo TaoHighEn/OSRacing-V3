@@ -38,12 +38,12 @@ export default async function TeamMatchesPage({ searchParams }: { searchParams: 
 
       <section className="card">
         <div className="card-head"><h2>當日賽事與待處理（{formatDate(today)}）</h2></div>
-        {current.length === 0 ? <Empty icon="🎯">今天沒有賽事，也沒有待確認的戰績</Empty> : <MatchTable matches={current} teamId={team.id} showLeague action={actions} />}
+        {current.length === 0 ? <Empty icon="target">今天沒有賽事，也沒有待確認的戰績</Empty> : <MatchTable matches={current} teamId={team.id} showLeague action={actions} />}
       </section>
 
       <section className="card">
         <div className="card-head"><h2>接下來的賽事（{upcoming.length}）</h2></div>
-        {upcoming.length === 0 ? <Empty icon="📅">沒有排定的賽事。聯賽開賽後會出現在這裡。</Empty> : <MatchTable matches={upcoming} teamId={team.id} showLeague action={actions} />}
+        {upcoming.length === 0 ? <Empty icon="calendar">沒有排定的賽事。聯賽開賽後會出現在這裡。</Empty> : <MatchTable matches={upcoming} teamId={team.id} showLeague action={actions} />}
       </section>
 
       <section className="card">
@@ -53,7 +53,7 @@ export default async function TeamMatchesPage({ searchParams }: { searchParams: 
             <p>雙方隊長都確認過的戰績，不能再修改。如有疑問請洽系統管理員。</p>
           </div>
         </div>
-        {history.length === 0 ? <Empty icon="🗂️">還沒有歷史賽事</Empty> : <MatchTable matches={history} teamId={team.id} showLeague action={actions} />}
+        {history.length === 0 ? <Empty icon="list">還沒有歷史賽事</Empty> : <MatchTable matches={history} teamId={team.id} showLeague action={actions} />}
       </section>
     </>
   );

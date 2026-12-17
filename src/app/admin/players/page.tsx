@@ -37,7 +37,7 @@ export default async function PlayersPage({ searchParams }: { searchParams: Prom
 
       <section className="card">
         {players.length === 0 ? (
-          <Empty icon="👥">還沒有成員。請隊友加入「飛鏢聯賽管理員」註冊並選擇本隊。</Empty>
+          <Empty icon="users">還沒有成員。請隊友加入「飛鏢聯賽管理員」註冊並選擇本隊。</Empty>
         ) : (
           <div className="table-wrap">
             <table className="table stack-sm">

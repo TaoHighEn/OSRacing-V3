@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { BrandMark } from "@/components/brand";
+import { BrandMark, LoginHero } from "@/components/brand";
 import { currentTeam, logIn } from "@/lib/auth";
 
 export const metadata = { title: "登入・飛鏢聯賽排賽系統" };
@@ -18,6 +18,11 @@ export default async function TeamLoginPage({ searchParams }: { searchParams: Pr
   const { error, login } = await searchParams;
   return (
     <main className="login">
+      <LoginHero kicker="Darts League" title={<>飛鏢聯賽<br /><em>排賽系統</em></>} lead="給隊長與隊伍管理員的主控台：管理成員、參加聯賽、排出賽，比賽夜的事情都在這裡。" points={[
+          { icon: "bell", text: "比賽當天 LINE 自動通知，隊員一鍵回覆參加" },
+          { icon: "users", text: "從回覆名單排出賽，雙方送出後自動交換" },
+          { icon: "target", text: "當日勝敗、Award 與戰績確認一次完成" },
+        ]} />
       <form action={submit} className="login-card">
         <div className="brand">
           <BrandMark size={48} />

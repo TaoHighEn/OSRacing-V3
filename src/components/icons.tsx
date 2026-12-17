@@ -1,6 +1,12 @@
 import type { ReactNode } from "react";
 
 const PATHS: Record<string, ReactNode> = {
+  pin: (
+    <>
+      <path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" />
+      <circle cx="12" cy="9.5" r="2.5" />
+    </>
+  ),
   home: <path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />,
   flag: <path d="M4 22V4m0 0h13l-2.5 4L17 12H4" />,
   target: (

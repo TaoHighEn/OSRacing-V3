@@ -51,7 +51,7 @@ export default async function RacesPage({ searchParams }: { searchParams: Promis
       <h2 style={{ margin: "4px 0 12px" }}>本隊參加的聯賽</h2>
       <section className="card">
         {races.length === 0 ? (
-          <Empty icon="🎯">本隊還沒有參加聯賽，可以從下方待開賽的聯賽加入。</Empty>
+          <Empty icon="target">本隊還沒有參加聯賽，可以從下方待開賽的聯賽加入。</Empty>
         ) : (
           <div className="table-wrap">
             <table className="table stack-sm">
@@ -97,7 +97,7 @@ export default async function RacesPage({ searchParams }: { searchParams: Promis
       <h2 style={{ margin: "4px 0 12px" }}>可以加入的聯賽（待開賽）</h2>
       <section className="card">
         {joinable.length === 0 ? (
-          <Empty icon="📋">目前沒有待開賽的聯賽可以加入</Empty>
+          <Empty icon="note">目前沒有待開賽的聯賽可以加入</Empty>
         ) : (
           <div className="table-wrap">
             <table className="table stack-sm">

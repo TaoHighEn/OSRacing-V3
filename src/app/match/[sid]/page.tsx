@@ -93,7 +93,7 @@ export default async function MatchPage({ params, searchParams }: { params: Prom
     <main className="public">
       <div className="hero">
         <div className="inner">
-          <div className="kicker">🎯 {match.league_name}・第 {match.round_no} 輪</div>
+          <div className="kicker">{match.league_name}・第 {match.round_no} 輪</div>
           <h1 className="scoreline">
             <span>{match.home_name}</span>
             <b>{match.home_wins}：{match.away_wins}</b>
@@ -114,7 +114,7 @@ export default async function MatchPage({ params, searchParams }: { params: Prom
             <MatchStatusBadge match={match} />
             <span className="faint">已登記 {done} / {match.games_total} 局</span>
           </div>
-          <div style={{ marginTop: 10 }}>📍 <Venue match={match} /></div>
+          <div className="venue-line" style={{ marginTop: 10 }}><Icon name="pin" size={16} /> <Venue match={match} /></div>
           <div className="muted" style={{ marginTop: 8 }}>
             {viewer ? (
               <>你代表 <b>{teamName(match, viewer)}</b>{editable && <>・勝敗由 <b>{teamName(match, match.scorer_team_id)}</b> 登記</>}</>

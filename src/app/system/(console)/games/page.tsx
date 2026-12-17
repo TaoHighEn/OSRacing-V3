@@ -66,7 +66,7 @@ export default async function SystemGamesPage({ searchParams }: { searchParams: 
           </div>
         </div>
         {games.length === 0 ? (
-          <Empty icon="🎯">還沒有比賽項目</Empty>
+          <Empty icon="target">還沒有比賽項目</Empty>
         ) : (
           <ul className="list compact">
             {games.map((g, i) => (
