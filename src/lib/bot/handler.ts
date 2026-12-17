@@ -4,6 +4,7 @@ import { sql } from "../db";
 import { LINEUP_LOCKED_TEXT } from "../entries";
 import type { LineMessage } from "../line";
 import { fetchProfile } from "../line";
+import { announceJoinRequest, decideJoinAndNotify, findJoinReviewer } from "../join-flow";
 import { getMember, listMembers } from "../members";
 
 import { leaveRace, listRacesForPlayer, requestJoin } from "../memberships";
@@ -168,10 +169,26 @@ async function decideApplicant(ctx: Ctx, applicationId: string, approve: boolean
   }
 }
 
+/** 收到聯賽申請通知的人（隊長、副隊長、機器人擁有人）在 LINE 上審核；同入隊申請，不要求已綁定。 */
+async function decideJoin(ctx: Ctx, raceId: string, playerId: string, approve: boolean): Promise<LineMessage[]> {
+  const reviewer = await findJoinReviewer(ctx.team.id, raceId, playerId, ctx.userId);
+  if (!reviewer) return [O.joinOfficerOnly()];
+  const result = await decideJoinAndNotify(ctx.team.id, raceId, playerId, approve, reviewer);
+  switch (result.kind) {
+    case "decided":
+      return [O.joinDecided(result.decision.playerName, result.decision.raceName, approve, result.note)];
+    case "already":
+      return [O.joinAlready(result.name, result.raceName, result.status, result.decidedBy)];
+    case "not_found":
+      return [M.text("找不到這筆聯賽申請，可能對方已經撤回。")];
+  }
+}
+
 async function onPostback(ctx: Ctx, raw: string): Promise<LineMessage[]> {
   const data = decodePostback(raw);
   if (!data) return [M.help(ctx.team.name)];
   if (data.a === "app_decide") return decideApplicant(ctx, data.i, data.s === "yes");
+  if (data.a === "join_decide") return decideJoin(ctx, data.r, data.p, data.s === "yes");
   const { player, justBound } = await bindIfPossible(ctx);
   if (!player) return notMember(ctx);
   if (justBound) return M.welcome(player, ctx.team.name, true);
@@ -194,7 +211,10 @@ async function onPostback(ctx: Ctx, raw: string): Promise<LineMessage[]> {
     case "join": {
       const player = await me(ctx);
       if (!player) return notMember(ctx);
-      return [M.joinResult(await requestJoin(ctx.team.id, player.id, data.r))];
+      const result = await requestJoin(ctx.team.id, player.id, data.r);
+      if (result.kind !== "requested") return [M.joinResult(result)];
+      const push = await announceJoinRequest(ctx.team.id, result.race.id, player.id);
+      return [M.joinResult(result, push.sent.length > 0)];
     }
     case "leave": {
       const player = await me(ctx);

@@ -13,6 +13,8 @@ export type Postback =
   | { a: "rsvp"; e: string; s: "yes" | "no" }
   // 隊長／副隊長審核入隊申請（i=申請 ID）
   | { a: "app_decide"; i: string; s: "yes" | "no" }
+  // 隊長／副隊長／機器人擁有人審核聯賽申請（r=本隊的聯賽、p=申請的成員）
+  | { a: "join_decide"; r: string; p: string; s: "yes" | "no" }
   // 註冊官方帳號
   | { a: "teams" }
   | { a: "apply"; t: string }
@@ -60,6 +62,8 @@ export function decodePostback(raw: string): Postback | null {
       return ID.test(r) ? { a, r } : null;
     case "rsvp":
       return ID.test(e) && (s === "yes" || s === "no") ? { a, e, s } : null;
+    case "join_decide":
+      return ID.test(r) && ID.test(member) && (s === "yes" || s === "no") ? { a, r, p: member, s } : null;
     case "app_decide": {
       const id = p.get("i") ?? "";
       return ID.test(id) && (s === "yes" || s === "no") ? { a, i: id, s } : null;

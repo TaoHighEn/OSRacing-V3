@@ -735,6 +735,58 @@ describe("V4：隊長、開賽、排賽交換、當日賽事、歷史賽事", ()
     expect(await v.of.saveOfficers(C1.id, { captainId: ids.cap1, viceId: ids.vice1, ownerLineUserId: "" })).toBeNull();
   });
 
+  it("聯賽申請推播給隊長、副隊長與機器人擁有人，其中一人在 LINE 核准即可，結果由本隊官方帳號通知申請人", async () => {
+    const JOINER = "Ujoin" + "0".repeat(28);
+    const OWNER = "Uown2" + "0".repeat(28);
+    const lid = await v.lg.createLeague({ name: "申請測試盃", weekdays: [0, 1, 2, 3, 4, 5, 6], startTime: "20:00", note: "" });
+    const raceId = (await v.lg.joinLeague(C1.id, lid))!;
+    await addPlayer("joiner", C1, "甲新人", JOINER);
+    expect(await v.of.saveOfficers(C1.id, { captainId: ids.cap1, viceId: ids.vice1, ownerLineUserId: OWNER })).toBeNull();
+    try {
+      m.line.simLog().length = 0;
+      const reply = json(await press(JOINER, `a=join&r=${raceId}`, C1));
+      expect(reply).toContain("已送出");
+      expect(reply).toContain("隊長、副隊長確認後");
+      for (const officer of [CAP1, VICE1, OWNER]) {
+        const [sent] = pushesTo(officer);
+        expect(sent.teamId).toBe(C1.id);
+        expect(json(sent.messages)).toContain("聯賽申請・請確認");
+        expect(json(sent.messages)).toContain(`a=join_decide&r=${raceId}&p=${ids.joiner}&s=yes`);
+      }
+      // 申請人自己、別隊隊長不能審核
+      expect(json(await press(JOINER, `a=join_decide&r=${raceId}&p=${ids.joiner}&s=yes`, C1))).toContain("只有收到這筆聯賽申請通知的人");
+      expect(json(await press(CAP2, `a=join_decide&r=${raceId}&p=${ids.joiner}&s=yes`, C2))).toContain("找不到");
+
+      // 收到通知後才被取消副隊長，仍然可以審核這一筆
+      expect(await v.of.saveOfficers(C1.id, { captainId: ids.cap1, viceId: "", ownerLineUserId: OWNER })).toBeNull();
+      m.line.simLog().length = 0;
+      expect(json(await press(VICE1, `a=join_decide&r=${raceId}&p=${ids.joiner}&s=yes`, C1))).toContain("已核准 甲新人 加入「申請測試盃」");
+      const [notice] = pushesTo(JOINER);
+      expect(notice.teamId).toBe(C1.id);
+      expect(json(notice.messages)).toContain("已核准加入");
+      const [{ n }] = await m.db.sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM race_players WHERE race_id = ${raceId} AND player_id = ${ids.joiner}`;
+      expect(n).toBe(1);
+      // 另一人晚一步按：顯示已處理與處理人
+      const again = json(await press(OWNER, `a=join_decide&r=${raceId}&p=${ids.joiner}&s=no`, C1));
+      expect(again).toContain("已處理過");
+      expect(again).toContain("收到通知的 甲副隊");
+
+      // 主控台處理（婉拒）也走同一套，並通知申請人
+      await m.db.sql`DELETE FROM race_players WHERE race_id = ${raceId} AND player_id = ${ids.joiner}`;
+      expect(json(await press(JOINER, `a=join&r=${raceId}`, C1))).toContain("已送出");
+      m.line.simLog().length = 0;
+      const flow = await import("./join-flow");
+      expect(await flow.decideJoinAndNotify(C1.id, raceId, ids.joiner, false, "主控台")).toMatchObject({ kind: "decided", note: "已透過 LINE 通知對方" });
+      expect(json(pushesTo(JOINER))).toContain("未通過");
+      expect(json(await press(CAP1, `a=join_decide&r=${raceId}&p=${ids.joiner}&s=yes`, C1))).toContain("已婉拒（主控台）");
+    } finally {
+      expect(await v.of.saveOfficers(C1.id, { captainId: ids.cap1, viceId: ids.vice1, ownerLineUserId: "" })).toBeNull();
+      await m.db.sql`DELETE FROM leagues WHERE id = ${lid}`;
+      await m.db.sql`DELETE FROM players WHERE id = ${ids.joiner}`;
+    }
+  });
+
   it("開賽：固定賽程，之後不能加入、退出、重新開賽或修改", async () => {
     leagueId = await v.lg.createLeague({ name: "V4 盃", weekdays: [0, 1, 2, 3, 4, 5, 6], startTime: "23:59", note: "" });
     const start = () => v.life.startLeague(leagueId, { format: "double", startDate: taipeiToday(), skipDates: [] });

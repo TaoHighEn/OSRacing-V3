@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { logOut, requireAdmin, startSession } from "@/lib/auth";
 import { bindPlayerLine, endApplicationForPlayer, removeFromTeam, unbindPlayerLine } from "@/lib/accounts";
 import { decideAndNotify } from "@/lib/application-flow";
-import { decision, testMessage } from "@/lib/bot/messages";
+import { testMessage } from "@/lib/bot/messages";
 import { ensureDailyClock } from "@/lib/clock";
 import { ensureTeamRichMenu } from "@/lib/richmenu";
 import { formatDate, validateSignupTimes } from "@/lib/dates";
@@ -13,7 +13,7 @@ import { applyTimesToOpenEvents, joinLeague, leaveLeague, saveLineup, sendLineup
 import { sql } from "@/lib/db";
 import { LINEUP_LOCKED_TEXT, recordEntry } from "@/lib/entries";
 import { fetchBotInfo, isDryRun, pushMessages, setWebhook } from "@/lib/line";
-import { decideRequest } from "@/lib/memberships";
+import { decideJoinAndNotify } from "@/lib/join-flow";
 import { submitLineup, type MatchChange } from "@/lib/match-day";
 import { describeTeamPush, notifyChange } from "@/lib/match-notify";
 import { openMatchEvent, remindPending, sendNextEvent } from "@/lib/notify";
@@ -186,7 +186,7 @@ export async function setRacePlayers(id: string, formData: FormData) {
         ON CONFLICT DO NOTHING`;
     }
     await tx`
-      UPDATE race_join_requests SET status = 'approved', decided_at = now()
+      UPDATE race_join_requests SET status = 'approved', decided_at = now(), decided_by = '主控台'
       WHERE race_id = ${id} AND status = 'pending'
         AND player_id IN (SELECT player_id FROM race_players WHERE race_id = ${id})`;
   });
@@ -237,18 +237,12 @@ export async function adminRespond(eventId: string, formData: FormData) {
 export async function decideJoin(raceId: string, playerId: string, approve: boolean, formData: FormData) {
   const team = await requireAdmin();
   const path = backPath(formData, "/admin/requests");
-  const result = await decideRequest(team.id, raceId, playerId, approve);
-  if (!result) back(path, "error", "這筆申請已處理過");
-  let note = "";
-  if (result.lineUserId && result.followed) {
-    try {
-      await pushMessages(await getLineChannel(team.id), result.lineUserId, [decision(result.raceName, approve)]);
-      note = "，已透過 LINE 通知";
-    } catch (err) {
-      note = `，但 LINE 通知失敗（${errorMessage(err)}）`;
-    }
+  const result = await decideJoinAndNotify(team.id, raceId, playerId, approve, "主控台");
+  if (result.kind === "not_found") back(path, "error", "找不到這筆申請，可能對方已經撤回");
+  if (result.kind === "already") {
+    back(path, "error", `這筆申請已處理過：${result.status === "approved" ? "已核准" : "已婉拒"}${result.decidedBy ? `（${result.decidedBy}）` : ""}`);
   }
-  back(path, "ok", `${approve ? "已核准" : "已婉拒"}加入「${result.raceName}」${note}`);
+  back(path, "ok", `${approve ? "已核准" : "已婉拒"} ${result.decision.playerName} 加入「${result.decision.raceName}」，${result.note}`);
 }
 
 // ---- 入隊申請 ----
@@ -360,7 +354,7 @@ export async function updatePlayer(id: string, formData: FormData) {
         ON CONFLICT DO NOTHING`;
     }
     await tx`
-      UPDATE race_join_requests SET status = 'approved', decided_at = now()
+      UPDATE race_join_requests SET status = 'approved', decided_at = now(), decided_by = '主控台'
       WHERE player_id = ${id} AND status = 'pending'
         AND race_id IN (SELECT race_id FROM race_players WHERE player_id = ${id})`;
   });

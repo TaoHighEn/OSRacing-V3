@@ -141,6 +141,9 @@ CREATE TABLE IF NOT EXISTS race_join_requests (
   PRIMARY KEY (race_id, player_id)
 );
 CREATE INDEX IF NOT EXISTS race_join_requests_pending_idx ON race_join_requests (requested_at) WHERE status = 'pending';
+-- 聯賽申請也由本隊官方帳號推播給隊長、副隊長、機器人擁有人，收到通知的人都可以在 LINE 審核。
+ALTER TABLE race_join_requests ADD COLUMN IF NOT EXISTS notified_line_user_ids TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE race_join_requests ADD COLUMN IF NOT EXISTS decided_by TEXT NOT NULL DEFAULT '';
 
 
 -- 回覆來源：line（Bot 按鈕）、api（直接呼叫 API）、admin（後台代填）、web（舊版報名頁）。

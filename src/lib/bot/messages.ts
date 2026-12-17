@@ -255,10 +255,15 @@ export function raceList(races: RaceForUser[]): LineMessage {
   return flex(`聯賽列表（${races.length}）`, { type: "carousel", contents: races.slice(0, 12).map(raceBubble) });
 }
 
-export function joinResult(result: JoinResult): LineMessage {
+/** notified：申請是否已推播給隊長、副隊長或機器人擁有人。 */
+export function joinResult(result: JoinResult, notified = true): LineMessage {
   switch (result.kind) {
     case "requested":
-      return text(`📨 已送出「${result.race.name}」的加入申請，管理員審核後會通知你。`);
+      return text(
+        notified
+          ? `📨 已送出「${result.race.name}」的加入申請，隊長、副隊長確認後會通知你。`
+          : `📨 已送出「${result.race.name}」的加入申請。目前沒有隊長、副隊長收得到通知，請告訴隊伍管理員到主控台審核。`,
+      );
     case "already_pending":
       return text(`「${result.race.name}」的申請還在審核中，請耐心等候。`);
     case "already_member":
@@ -299,7 +304,7 @@ export function decision(raceName: string, approved: boolean): LineMessage {
           body: [t(`你已成為「${raceName}」的成員。`, { weight: "bold" }), t("比賽當天會收到通知，請記得回覆是否參加。", { color: C.muted })],
         }),
       )
-    : text(`很抱歉，「${raceName}」的加入申請未通過。如有疑問請洽管理員。`);
+    : text(`很抱歉，「${raceName}」的加入申請未通過。如有疑問請洽隊長。`);
 }
 
 // ---- 比賽通知與回覆 -------------------------------------------------------

@@ -1,8 +1,9 @@
-// 給隊長、副隊長的訊息：入隊申請、雙方排賽、戰績確認。
+// 給隊長、副隊長的訊息：入隊申請、聯賽申請、雙方排賽、戰績確認。
 import type { Application, ApplicationStatus } from "../accounts";
 import { formatDate, formatInstant } from "../dates";
 import { playerLabel } from "../db";
 import type { LineMessage } from "../line";
+import type { RequestInfo, RequestStatus } from "../memberships";
 import { legScore, summarizeAwards, teamName, venueText, type Match, type MatchGame, type MatchDetail } from "../matches";
 import { kit, text } from "./messages";
 
@@ -51,6 +52,44 @@ export function applicationAlready(name: string, status: ApplicationStatus, by: 
 
 export function officerOnly(): LineMessage {
   return text("只有收到這筆入隊申請通知的人（隊長、副隊長、機器人擁有人）可以審核。");
+}
+
+// ---- 聯賽申請 -----------------------------------------------------------------
+
+export function joinRequest(raceId: string, playerId: string, info: RequestInfo): LineMessage {
+  const label = playerLabel(info);
+  return flex(
+    `📥 聯賽申請：${label} 想加入 ${info.race_name}`,
+    bubble({
+      header: header("聯賽申請・請確認", info.race_name),
+      body: [
+        row("聯賽", info.race_name),
+        row("姓名", info.name),
+        row("綽號", info.nickname || "—"),
+        row("LINE", info.line_display_name || "—"),
+        row("申請", formatInstant(info.requested_at)),
+        t("收到這則通知的人其中一位回覆即可，結果會由本隊官方帳號通知對方。", { color: C.muted, size: "xs", margin: "md" }),
+      ],
+      footer: [
+        postbackButton("核准加入", { a: "join_decide", r: raceId, p: playerId, s: "yes" }, "primary", C.yes, `核准 ${info.name} 加入 ${info.race_name}`),
+        postbackButton("婉拒", { a: "join_decide", r: raceId, p: playerId, s: "no" }, "secondary", undefined, `婉拒 ${info.name} 加入 ${info.race_name}`),
+      ],
+    }),
+  );
+}
+
+export function joinDecided(name: string, raceName: string, approved: boolean, note: string): LineMessage {
+  return text(`${approved ? "✅ 已核准" : "已婉拒"} ${name} 加入「${raceName}」。\n${note}`);
+}
+
+const JOIN_STATUS: Record<RequestStatus, string> = { pending: "待確認", approved: "已核准", rejected: "已婉拒" };
+
+export function joinAlready(name: string, raceName: string, status: RequestStatus, by: string): LineMessage {
+  return text(`${name} 加入「${raceName}」的申請已處理過：${JOIN_STATUS[status]}${by ? `（${by}）` : ""}。`);
+}
+
+export function joinOfficerOnly(): LineMessage {
+  return text("只有收到這筆聯賽申請通知的人（隊長、副隊長、機器人擁有人）可以審核。");
 }
 
 // ---- 賽事 -------------------------------------------------------------------

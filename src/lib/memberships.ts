@@ -1,5 +1,5 @@
 import { formatDate, taipeiNow } from "./dates";
-import { sql, type Race } from "./db";
+import { playerLabel, sql, type Race } from "./db";
 
 export type RequestStatus = "pending" | "approved" | "rejected";
 
@@ -38,7 +38,7 @@ export type JoinResult =
   | { kind: "already_member"; race: Pick<Race, "id" | "name"> }
   | { kind: "not_found" };
 
-/** 成員申請加入聯賽，等待後台審核。被拒絕後可以再申請。 */
+/** 成員申請加入聯賽，等待隊長、副隊長、機器人擁有人（LINE）或主控台審核。被拒絕後可以再申請。 */
 export async function requestJoin(teamId: string, playerId: string, raceId: string): Promise<JoinResult> {
   const [race] = await sql<{ id: string; name: string; member: boolean; status: RequestStatus | null }[]>`
     SELECT r.id, r.name,
@@ -67,24 +67,47 @@ export async function leaveRace(teamId: string, playerId: string, raceId: string
   return race.name;
 }
 
-export type Decision = { raceName: string; lineUserId: string | null; followed: boolean };
+export type Decision = { raceName: string; playerName: string; lineUserId: string | null; followed: boolean };
 
-/** 後台審核。核准會把成員加入聯賽。回傳通知對象，申請不存在或已處理則回傳 null。 */
-export async function decideRequest(teamId: string, raceId: string, playerId: string, approve: boolean): Promise<Decision | null> {
+/**
+ * 審核聯賽申請（主控台或 LINE）。核准會把成員加入聯賽。by：決定的人，例如「隊長 王小明」或「主控台」。
+ * 回傳通知對象；申請不存在或已處理則回傳 null（同時按下時只有一個人會成功）。
+ */
+export async function decideRequest(teamId: string, raceId: string, playerId: string, approve: boolean, by = "主控台"): Promise<Decision | null> {
   return sql.begin(async (tx) => {
-    const [row] = await tx<{ race_name: string; line_user_id: string | null; line_followed: boolean }[]>`
+    const [row] = await tx<{ race_name: string; name: string; nickname: string; line_user_id: string | null; line_followed: boolean }[]>`
       UPDATE race_join_requests jr
-      SET status = ${approve ? "approved" : "rejected"}, decided_at = now()
+      SET status = ${approve ? "approved" : "rejected"}, decided_at = now(), decided_by = ${by}
       FROM races r, players p
       WHERE jr.race_id = ${raceId} AND jr.player_id = ${playerId} AND jr.status = 'pending'
         AND r.id = jr.race_id AND p.id = jr.player_id AND r.team_id = ${teamId} AND p.team_id = ${teamId}
-      RETURNING r.name AS race_name, p.line_user_id, p.line_followed`;
+      RETURNING r.name AS race_name, p.name, p.nickname, p.line_user_id, p.line_followed`;
     if (!row) return null;
     if (approve) {
       await tx`INSERT INTO race_players (race_id, player_id) VALUES (${raceId}, ${playerId}) ON CONFLICT DO NOTHING`;
     }
-    return { raceName: row.race_name, lineUserId: row.line_user_id, followed: row.line_followed };
+    return { raceName: row.race_name, playerName: playerLabel(row), lineUserId: row.line_user_id, followed: row.line_followed };
   });
+}
+
+export type RequestInfo = {
+  race_name: string;
+  name: string;
+  nickname: string;
+  line_display_name: string;
+  status: RequestStatus;
+  decided_by: string;
+  requested_at: Date;
+  notified_line_user_ids: string[];
+};
+
+/** 本隊的一筆聯賽申請；撤回後就找不到。 */
+export async function getRequestInfo(teamId: string, raceId: string, playerId: string): Promise<RequestInfo | null> {
+  const [row] = await sql<RequestInfo[]>`
+    SELECT r.name AS race_name, p.name, p.nickname, p.line_display_name, jr.status, jr.decided_by, jr.requested_at, jr.notified_line_user_ids
+    FROM race_join_requests jr JOIN races r ON r.id = jr.race_id JOIN players p ON p.id = jr.player_id
+    WHERE jr.race_id = ${raceId} AND jr.player_id = ${playerId} AND r.team_id = ${teamId} AND p.team_id = ${teamId}`;
+  return row ?? null;
 }
 
 export type PendingRequest = {
