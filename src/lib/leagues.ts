@@ -418,8 +418,8 @@ export async function getLineupEvent(teamId: string, eventId: string): Promise<L
 export type Candidate = { id: string; label: string; has_line: boolean; status: "yes" | "no" | null };
 
 /**
- * 可排上場的人。登記中只能排回覆「參加」的本隊聯賽成員；
- * 截止後名單已封存、不能再補登記，所以開放所有聯賽成員（臨時換人、忘了回覆），並標示原本的回覆。
+ * 可排上場的人：本隊所有聯賽成員，不論有沒有回覆（隊長可以先排、成員之後再回覆，或臨時換人）。
+ * 附上這一場的回覆，排序為參加 → 未回覆 → 不參加，畫面上標示給隊長參考。
  */
 export async function listCandidates(eventId: string, raceId: string): Promise<Candidate[]> {
   return sql<Candidate[]>`
@@ -427,10 +427,9 @@ export async function listCandidates(eventId: string, raceId: string): Promise<C
            (p.line_user_id IS NOT NULL AND p.line_followed) AS has_line, en.status
     FROM race_players rp
     JOIN players p ON p.id = rp.player_id
-    JOIN race_events e ON e.id = ${eventId}
-    LEFT JOIN entries en ON en.event_id = e.id AND en.player_id = p.id
-    WHERE rp.race_id = ${raceId} AND (en.status = 'yes' OR e.closed_at IS NOT NULL)
-    ORDER BY (en.status = 'yes') DESC NULLS LAST, en.updated_at, p.id`;
+    LEFT JOIN entries en ON en.event_id = ${eventId} AND en.player_id = p.id
+    WHERE rp.race_id = ${raceId}
+    ORDER BY CASE en.status WHEN 'yes' THEN 0 WHEN 'no' THEN 2 ELSE 1 END, en.updated_at, p.id`;
 }
 
 export type LineupSlot = { item_id: string; slot: number; player_id: string; label: string };
@@ -444,7 +443,7 @@ export async function getLineup(eventId: string): Promise<LineupSlot[]> {
 
 /**
  * 儲存出賽安排。assignments 的鍵為 `${itemId}:${slot}`，值為 player id（空字串表示不排）。
- * 只接受 listCandidates 列出的成員，同一個項目不可重複排同一人。
+ * 只接受本隊的聯賽成員（listCandidates），同一個項目不可重複排同一人。
  */
 export async function saveLineup(teamId: string, eventId: string, assignments: Map<string, string>): Promise<void> {
   const event = await getLineupEvent(teamId, eventId);
@@ -458,7 +457,7 @@ export async function saveLineup(teamId: string, eventId: string, assignments: M
     for (let slot = 1; slot <= item.slots; slot++) {
       const playerId = assignments.get(`${item.id}:${slot}`) ?? "";
       if (!playerId) continue;
-      if (!allowed.has(playerId)) throw new Error(`「${item.name}」排了沒有回覆參加的成員`);
+      if (!allowed.has(playerId)) throw new Error(`「${item.name}」排了不是本隊聯賽成員的人`);
       if (seen.has(playerId)) throw new Error(`「${item.name}」重複排了同一位成員`);
       seen.add(playerId);
       rows.push({ item_id: item.id, slot, player_id: playerId });

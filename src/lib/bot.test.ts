@@ -578,6 +578,24 @@ describe("共用聯賽、各隊登記時間、出賽安排", () => {
     const b = (await find(B))!;
     await m.db.sql`INSERT INTO race_players (race_id, player_id) VALUES (${r1}, ${a.id}), (${r1}, ${b.id})`;
     await m.db.sql`UPDATE players SET line_followed = true WHERE id IN (${a.id}, ${b.id})`;
+
+    // 開賽通知：兩隊各自透過本隊官方帳號通知隊長，訊息不列比賽項目
+    const [{ captain }] = await m.db.sql<{ captain: string | null }[]>`SELECT captain_player_id AS captain FROM teams WHERE id = ${T1.id}`;
+    await m.db.sql`UPDATE teams SET captain_player_id = ${a.id} WHERE id = ${T1.id}`;
+    const before = m.line.simLog().length;
+    const started = await (await import("./league-notify")).notifyLeagueStarted(leagueId);
+    expect(started.map((p) => p.team_name).sort()).toEqual([T1.name, T2.name].sort());
+    const startedLog = m.line.simLog().slice(before).filter((e) => e.kind === "push");
+    expect(startedLog.length).toBe(started.reduce((n, p) => n + p.sent.length, 0));
+    expect(startedLog.some((e) => e.teamId === T1.id && e.userId === A)).toBe(true);
+    for (const e of startedLog) {
+      const body = json(e.messages);
+      expect(body).toContain("共用盃 2 已開賽");
+      expect(body).toContain("本隊第一場");
+      expect(body).not.toContain("Cricket");
+    }
+    await m.db.sql`UPDATE teams SET captain_player_id = ${captain} WHERE id = ${T1.id}`;
+
     const t2player = await m.db.sql<{ id: string }[]>`
       INSERT INTO players (team_id, name, line_user_id, line_followed) VALUES (${T2.id}, '台中甲', 'Utest0000000000000000000000000000t2', true) RETURNING id`;
     await m.db.sql`INSERT INTO race_players (race_id, player_id) VALUES (${r2}, ${t2player[0].id})`;
@@ -586,13 +604,14 @@ describe("共用聯賽、各隊登記時間、出賽安排", () => {
     const t1 = (await m.notify.notifyToday(new Date(), T1.id)).find((r) => r.race === "共用盃 2");
     expect(t1).toMatchObject({ status: "sent", recipients: 2 });
 
-    // 出賽安排：只能排回覆「參加」的人
+    // 出賽安排：未回覆、回覆不參加的聯賽成員也可以排
     const [event] = await m.db.sql<{ id: string }[]>`SELECT id FROM race_events WHERE race_id = ${r1}`;
     expect(await entries.recordEntry(T1.id, event.id, a.id, "yes", "admin")).toBe("ok");
     expect(await entries.recordEntry(T1.id, event.id, b.id, "no", "admin")).toBe("ok");
-    expect((await lg.listCandidates(event.id, r1)).map((c) => c.id)).toEqual([a.id]);
+    // 可排所有聯賽成員，不論回覆；參加在前、不參加在後，並帶出回覆
+    expect((await lg.listCandidates(event.id, r1)).map((c) => [c.id, c.status])).toEqual([[a.id, "yes"], [b.id, "no"]]);
     const [single, doubles] = items;
-    await expect(lg.saveLineup(T1.id, event.id, new Map([[`${single.id}:1`, b.id]]))).rejects.toThrow("沒有回覆參加");
+    await expect(lg.saveLineup(T1.id, event.id, new Map([[`${single.id}:1`, t2player[0].id]]))).rejects.toThrow("不是本隊聯賽成員");
     await expect(lg.saveLineup(T1.id, event.id, new Map([[`${doubles.id}:1`, a.id], [`${doubles.id}:2`, a.id]]))).rejects.toThrow("重複");
     await expect(lg.saveLineup(T2.id, event.id, new Map())).rejects.toThrow("找不到場次"); // 別隊碰不到
     await lg.saveLineup(T1.id, event.id, new Map([[`${single.id}:1`, a.id], [`${doubles.id}:1`, a.id]]));

@@ -122,7 +122,7 @@ export default async function SystemLeaguePage({
               </div>
             </div>
             <div className="card-foot">
-              <ConfirmButton className="primary" message={`確定要讓「${league.name}」開賽嗎？共 ${playing.length} 隊。開賽後賽程固定不能更換，也不能再加入隊伍或修改比賽項目。`}>
+              <ConfirmButton className="primary" message={`確定要讓「${league.name}」開賽嗎？共 ${playing.length} 隊。開賽後賽程固定不能更換，也不能再加入隊伍或修改比賽項目；並會透過各隊 LINE 通知隊長、副隊長。`}>
                 <Icon name="flag" size={15} /> 開賽並產生賽程
               </ConfirmButton>
               {items.length === 0 && <span className="faint">請先新增比賽項目</span>}

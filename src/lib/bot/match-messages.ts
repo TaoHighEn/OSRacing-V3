@@ -1,6 +1,6 @@
-// 給隊長、副隊長的訊息：入隊申請、聯賽申請、雙方排賽、戰績確認。
+// 給隊長、副隊長的訊息：入隊申請、聯賽申請、開賽通知、雙方排賽、戰績確認。
 import type { Application, ApplicationStatus } from "../accounts";
-import { formatDate, formatInstant } from "../dates";
+import { formatDate, formatInstant, formatWeekdays } from "../dates";
 import { playerLabel } from "../db";
 import type { LineMessage } from "../line";
 import type { RequestInfo, RequestStatus } from "../memberships";
@@ -159,6 +159,60 @@ export function resultUploaded(match: Match, detail: MatchDetail, url: string, c
         t("雙方都同意後會列入歷史賽事，之後不能再修改；如有疑問請洽系統管理員。", { color: C.muted, size: "xs", margin: "lg" }),
       ],
       footer: [uriButton("檢視並確認", url, "primary", C.brand)],
+    }),
+  );
+}
+
+// ---- 開賽通知 -----------------------------------------------------------------
+
+export type LeagueStartedInfo = {
+  leagueName: string;
+  teamName: string;
+  format: string;
+  firstDate: string;
+  lastDate: string;
+  rounds: number;
+  weekdays: number[];
+  startTime: string;
+  notifyTime: string;
+  deadline: string;
+  handicap: boolean;
+  teamCount: number;
+  firstMatch: {
+    date: string;
+    roundNo: number;
+    home: boolean;
+    opponent: string;
+    venue: { venue_name: string | null; venue_address: string | null };
+  } | null;
+};
+
+/** 系統管理員開賽後通知各隊隊長。不列比賽項目，只放賽期、時間與本隊第一場。 */
+export function leagueStarted(info: LeagueStartedInfo): LineMessage {
+  const days = info.weekdays.length === 7 ? "每天" : formatWeekdays(info.weekdays);
+  const first = info.firstMatch;
+  return flex(
+    `🎯 ${info.leagueName} 已開賽${first ? `：${info.teamName} 第一場 ${formatDate(first.date)} vs ${first.opponent}` : ""}`,
+    bubble({
+      size: "mega",
+      header: header(`${info.teamName}・聯賽開賽`, info.leagueName),
+      body: [
+        row("賽制", `${info.format}・${info.teamCount} 隊・${info.rounds} 輪`),
+        row("賽期", `${formatDate(info.firstDate)} ～ ${formatDate(info.lastDate)}`),
+        row("比賽日", `${days} ${info.startTime} 開賽`),
+        row("登記", `當天 ${info.notifyTime} 開始，${info.deadline} 截止`),
+        row("讓分", info.handicap ? "啟用" : "不啟用"),
+        separator(),
+        t("本隊第一場", { weight: "bold", margin: "md" }),
+        ...(first
+          ? [
+              row("日期", `${formatDate(first.date)}・第 ${first.roundNo} 輪`),
+              row("對手", `${first.opponent}（本隊${first.home ? "主場" : "客場"}）`),
+              row("地點", venueText(first.venue)),
+            ]
+          : [t("本隊在這個聯賽沒有排到賽事。", { color: C.muted })]),
+        t("比賽當天會在登記開始時通知已綁定 LINE 的隊員；完整賽程請到隊伍後台查看。", { color: C.muted, size: "xs", margin: "lg" }),
+      ],
     }),
   );
 }

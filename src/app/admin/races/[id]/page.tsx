@@ -76,7 +76,7 @@ export default async function RacePage({
           <div className="card-head">
             <div>
               <h2>本隊賽程（{matches.length}）</h2>
-              <p>賽程固定不能更換。從回覆「參加」的成員中排定上場人員，送出後等對手也送出，系統會把雙方排賽傳給兩隊隊長。</p>
+              <p>賽程固定不能更換。從本隊聯賽成員中排定上場人員（未回覆的也可以先排，畫面會標示每個人的回覆），送出後等對手也送出，系統會把雙方排賽傳給兩隊隊長。</p>
             </div>
           </div>
           <MatchTable

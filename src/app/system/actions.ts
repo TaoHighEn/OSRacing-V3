@@ -18,6 +18,7 @@ import { sql } from "@/lib/db";
 import { ensureDailyClock } from "@/lib/clock";
 import { formatDate } from "@/lib/dates";
 import { finishLeague, parseStart, startLeague, type StartResult } from "@/lib/league-lifecycle";
+import { notifyLeagueStarted } from "@/lib/league-notify";
 import { queueLeagueRatings } from "@/lib/ratings/queue";
 import { createGameType, deleteGameType, moveGameType, parseGameType, setGameTypeActive, updateGameType } from "@/lib/game-types";
 import { parseHandicapSettings, saveLeagueHandicap } from "@/lib/handicap/store";
@@ -312,10 +313,13 @@ export async function startLeagueAction(leagueId: string, formData: FormData) {
     back(path, "error", `無法開賽：${errorMessage(err)}`);
   }
   await ensureDailyClock();
+  // 開賽通知：透過各隊 LINE 官方帳號通知隊長、副隊長。失敗不影響開賽，只顯示結果。
+  const pushes = await notifyLeagueStarted(leagueId);
   back(
     path,
     "ok",
-    `已開賽：${result.teams} 隊、共 ${result.rounds} 輪 ${result.matches} 場，${formatDate(result.firstDate)} 到 ${formatDate(result.lastDate)}。賽程已固定`,
+    `已開賽：${result.teams} 隊、共 ${result.rounds} 輪 ${result.matches} 場，${formatDate(result.firstDate)} 到 ${formatDate(result.lastDate)}。賽程已固定` +
+      (pushes.length ? `。開賽通知：${describeTeamPush(pushes)}` : ""),
   );
 }
 
